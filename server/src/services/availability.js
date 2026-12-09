@@ -1,0 +1,45 @@
+import { randomUUID } from 'node:crypto';
+import { Listing } from '../models/Listing.js';
+import { Booking } from '../models/Booking.js';
+import { httpError } from '../middleware/errors.js';
+import { blockingBookingStatuses, calculateRentalDays } from './bookingRules.js';
+
+export async function createBookingWithAvailability({ listing, renter, startAt, endAt }) {
+  const token = randomUUID();
+  const lock = await Listing.findOneAndUpdate(
+    {
+      _id: listing._id,
+      status: 'approved',
+      $or: [{ bookingLockToken: null }, { bookingLockExpiresAt: { $lt: new Date() } }]
+    },
+    { $set: { bookingLockToken: token, bookingLockExpiresAt: new Date(Date.now() + 120000) } },
+    { new: true }
+  );
+  if (!lock) throw httpError(409, 'This listing is busy. Please retry in a moment.');
+
+  try {
+    const conflict = await Booking.exists({
+      listing: listing._id,
+      status: { $in: blockingBookingStatuses },
+      startAt: { $lt: endAt },
+      endAt: { $gt: startAt }
+    });
+    if (conflict) throw httpError(409, 'Those dates are no longer available.');
+    const days = calculateRentalDays(startAt, endAt);
+    return await Booking.create({
+      listing: listing._id,
+      renter,
+      owner: listing.owner,
+      startAt,
+      endAt,
+      payment: {
+        amount: days * listing.pricePerDay,
+        depositAmount: listing.deposit,
+        status: 'unpaid',
+        method: 'simulated'
+      }
+    });
+  } finally {
+    await Listing.updateOne({ _id: listing._id, bookingLockToken: token }, { $unset: { bookingLockToken: 1, bookingLockExpiresAt: 1 } });
+  }
+}
