@@ -6,7 +6,7 @@ dotenv.config();
 const schema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  CLIENT_URL: z.string().url().default('http://localhost:5173'),
+  CLIENT_URL: z.string().url().default('http://localhost:5173').transform((value) => value.replace(/\/+$/, '')),
   MONGODB_URI: z.string().default('mongodb://127.0.0.1:27017/rental_marketplace'),
   JWT_SECRET: z.string().min(24).default('local-development-secret-change-before-deploy'),
   JWT_EXPIRES_IN: z.string().default('7d'),
