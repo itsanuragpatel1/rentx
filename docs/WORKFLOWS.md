@@ -2,7 +2,7 @@
 
 ## Account and identity
 
-Registration creates one account with both `renter` and `owner` roles. Email is trimmed and normalized to lowercase. Email is verified by a short-lived OTP before password sign-in; a verified member can also request a passwordless OTP. In development, OTPs are printed to the API console and returned in the response even if SMTP is unavailable or rejects delivery. Production requires working SMTP and never returns OTPs in API responses. Google OAuth is optional and requires a Google-verified email. The first admin is created only through `/api/auth/admin/bootstrap` when an `ADMIN_BOOTSTRAP_KEY` exists and no admin account exists.
+Registration creates one account with both `renter` and `owner` roles. Email is trimmed and normalized to lowercase. Email is verified by a short-lived OTP before password sign-in; a verified member can also request a passwordless OTP. In development, OTPs are printed to the API console and returned in the response even if SMTP is unavailable or rejects delivery. Production requires working SMTP and never returns OTPs in API responses. Invalid login credentials do not invalidate or clear an existing session; only unauthorized responses from authenticated API requests do. Google OAuth is optional and requires a Google-verified email. The first admin is created only through `/api/auth/admin/bootstrap` when an `ADMIN_BOOTSTRAP_KEY` exists and no admin account exists.
 
 KYC is manually reviewed. The member uploads an image to authenticated Cloudinary storage; the document URL and public ID are excluded from normal user queries and JSON serialization. Admins can read pending documents from the admin queue. KYC status is visible to the member. Approved KYC is required before listing or booking.
 

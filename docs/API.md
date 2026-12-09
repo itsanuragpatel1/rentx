@@ -85,6 +85,6 @@ All `/admin` routes require a JWT with the `admin` role.
 ## Operational behavior
 
 - Uploads require Cloudinary credentials. KYC and evidence use authenticated delivery; listing photos are public.
-- OTP email requires working SMTP in production. In development, OTPs are logged and returned as `developmentOtp` for local testing, including when configured SMTP delivery fails.
+- OTP email requires working SMTP in production. In development, OTPs are logged and returned as `developmentOtp` for local testing, including when configured SMTP delivery fails. The frontend suppresses session-expired handling for public login, registration, and OTP requests.
 - The payment endpoint is a persisted demo action, not a payment provider.
 - Scheduled overdue monitoring opens recovery cases for active rentals or returns that remain unverified after the scheduled end.

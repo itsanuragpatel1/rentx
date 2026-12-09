@@ -1,7 +1,8 @@
 import { ArrowUpRight, MapPin, Star } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { money } from '../format.js';
 
-const fallbackImage = 'https://images.unsplash.com/photo-1581235720704-06d3acfcb36f?auto=format&fit=crop&w=900&q=85';
+const fallbackImage = '/demo/item.svg';
 
 export default function ListingCard({ listing }) {
   return (
@@ -17,7 +18,7 @@ export default function ListingCard({ listing }) {
           <span className="rating"><Star size={14} fill="currentColor" /> {listing.averageRating ? listing.averageRating.toFixed(1) : 'New'}</span>
         </div>
         <p className="listing-location"><MapPin size={14} /> {listing.location?.city}</p>
-        <div className="listing-price"><strong>${listing.pricePerDay}</strong><span> / day</span><span className="deposit-note">${listing.deposit} deposit</span></div>
+        <div className="listing-price"><strong>{money(listing.pricePerDay)}</strong><span> / day</span><span className="deposit-note">{money(listing.deposit)} deposit</span></div>
       </div>
     </Link>
   );

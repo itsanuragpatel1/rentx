@@ -43,7 +43,7 @@ router.get('/recovery', asyncHandler(async (_req, res) => {
 }));
 
 router.patch('/listings/:id', asyncHandler(async (req, res) => {
-  const { action, note = '' } = z.object({ action: z.enum(['approve', 'reject']), note: z.string().max(500) }).parse(req.body);
+  const { action, note = '' } = z.object({ action: z.enum(['approve', 'reject']), note: z.string().max(500).optional().default('') }).parse(req.body);
   const listing = await Listing.findById(req.params.id);
   if (!listing) throw httpError(404, 'Listing not found.');
   if (listing.status !== 'pending') throw httpError(409, 'This listing has already been reviewed.');
@@ -74,7 +74,7 @@ router.get('/kyc', asyncHandler(async (_req, res) => {
 }));
 
 router.patch('/kyc/:id', asyncHandler(async (req, res) => {
-  const { action, note = '' } = z.object({ action: z.enum(['approve', 'reject']), note: z.string().max(500) }).parse(req.body);
+  const { action, note = '' } = z.object({ action: z.enum(['approve', 'reject']), note: z.string().max(500).optional().default('') }).parse(req.body);
   const user = await User.findById(req.params.id);
   if (!user || user.kyc.status !== 'pending') throw httpError(404, 'Pending KYC application not found.');
   user.kyc.status = action === 'approve' ? 'approved' : 'rejected';

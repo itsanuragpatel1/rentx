@@ -49,7 +49,7 @@ async function sendOtp(user) {
   try {
     await sendEmail({
       to: user.email,
-      subject: 'Your Rental House verification code',
+      subject: 'Your RentX verification code',
       text: `Your verification code is ${code}. It expires in ${env.OTP_EXPIRES_MINUTES} minutes.`,
       developmentLog: false
     });
@@ -57,7 +57,7 @@ async function sendOtp(user) {
     if (env.NODE_ENV !== 'development') throw error;
     console.warn('[email delivery failed] OTP remains available in the development server console.');
   }
-  if (env.NODE_ENV === 'development') console.info(`[Rental House development OTP] ${user.email}: ${code}`);
+  if (env.NODE_ENV === 'development') console.info(`[RentX development OTP] ${user.email}: ${code}`);
   return code;
 }
 
@@ -124,6 +124,16 @@ router.post('/login', asyncHandler(async (req, res) => {
   const { email, password } = z.object({ email: emailSchema, password: z.string().min(1) }).parse(req.body);
   const user = await User.findOne({ email }).select('+passwordHash');
   if (!user?.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) throw httpError(401, 'Email or password is incorrect.');
+  if (!user.emailVerifiedAt) throw httpError(403, 'Verify your email before signing in.');
+  if (user.disabledAt) throw httpError(403, 'This account has been disabled.');
+  res.json({ token: createToken(user), user });
+}));
+
+router.post('/admin/login', asyncHandler(async (req, res) => {
+  const { email, password } = z.object({ email: emailSchema, password: z.string().min(1) }).parse(req.body);
+  const user = await User.findOne({ email }).select('+passwordHash');
+  if (!user?.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) throw httpError(401, 'Email or password is incorrect.');
+  if (!user.roles.includes('admin')) throw httpError(403, 'Administrator privileges are required for this console.');
   if (!user.emailVerifiedAt) throw httpError(403, 'Verify your email before signing in.');
   if (user.disabledAt) throw httpError(403, 'This account has been disabled.');
   res.json({ token: createToken(user), user });

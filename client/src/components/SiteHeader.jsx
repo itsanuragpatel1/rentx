@@ -1,4 +1,4 @@
-import { Bell, ChevronDown, CircleUserRound, Compass, LogOut, Menu, Plus, Search, ShieldCheck, X } from 'lucide-react';
+import { Bell, ChevronDown, CircleUserRound, Compass, LogOut, Menu, Plus, Search, X } from 'lucide-react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 
@@ -11,14 +11,13 @@ export default function SiteHeader({ user, notifications = [], onLogout }) {
   return (
     <header className="site-header">
       <div className="nav-shell">
-        <Link to="/" className="brand" aria-label="Rental House home">
-          <span className="brand-mark">r.</span>
-          <span>rental<span className="brand-light">house</span></span>
+        <Link to="/" className="brand" aria-label="RentX home">
+          <span className="brand-mark">R</span>
+          <span>RentX</span>
         </Link>
         <nav className={`main-nav ${menuOpen ? 'mobile-open' : ''}`}>
           <NavLink to="/" onClick={() => setMenuOpen(false)}><Compass size={16} /> Explore</NavLink>
           {user && <NavLink to="/dashboard" onClick={() => setMenuOpen(false)}><CircleUserRound size={16} /> My rentals</NavLink>}
-          {user?.roles?.includes('admin') && <NavLink to="/admin" onClick={() => setMenuOpen(false)}><ShieldCheck size={16} /> Admin</NavLink>}
         </nav>
         <div className="nav-actions">
           <a className="nav-search" href="/#browse"><Search size={16} /><span>Find a rental</span></a>

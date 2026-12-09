@@ -20,7 +20,7 @@ const examples = [
     deposit: 80,
     city: 'Brooklyn',
     address: 'Park Slope pickup',
-    image: 'https://images.unsplash.com/photo-1504280390367-361c6d9f38f4?auto=format&fit=crop&w=1100&q=85'
+    image: '/demo/camping.svg'
   },
   {
     owner: 'owner',
@@ -31,7 +31,7 @@ const examples = [
     deposit: 60,
     city: 'Brooklyn',
     address: 'Fort Greene pickup',
-    image: 'https://images.unsplash.com/photo-1504148455328-c376907d081c?auto=format&fit=crop&w=1100&q=85'
+    image: '/demo/tools.svg'
   },
   {
     owner: 'owner-two',
@@ -42,7 +42,7 @@ const examples = [
     deposit: 100,
     city: 'Queens',
     address: 'Astoria pickup',
-    image: 'https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?auto=format&fit=crop&w=1100&q=85'
+    image: '/demo/projector.svg'
   }
 ];
 

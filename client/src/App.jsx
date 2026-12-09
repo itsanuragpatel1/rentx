@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import api from './api.js';
 import SiteHeader from './components/SiteHeader.jsx';
 import Loading from './components/Loading.jsx';
@@ -13,6 +13,8 @@ import SupportPage from './pages/SupportPage.jsx';
 
 export default function App() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const isAdminRoute = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
   const [user, setUser] = useState(() => {
     try { return JSON.parse(localStorage.getItem('rental_user') || 'null'); } catch { return null; }
   });
@@ -43,11 +45,13 @@ export default function App() {
     const clearSession = () => {
       setUser(null);
       setNotifications([]);
-      setNotice({ type: 'error', message: 'Your session expired. Please sign in again.' });
+      if (!['/login', '/register'].includes(location.pathname)) {
+        setNotice({ type: 'error', message: 'Your session expired. Please sign in again.' });
+      }
     };
     window.addEventListener('rental:unauthorized', clearSession);
     return () => window.removeEventListener('rental:unauthorized', clearSession);
-  }, []);
+  }, [location.pathname]);
 
   useEffect(() => {
     if (!user) { setNotifications([]); return; }
@@ -67,11 +71,11 @@ export default function App() {
     navigate('/');
   }, [navigate]);
 
-  if (authLoading) return <Loading label="Getting your space ready…" />;
+  if (authLoading && !isAdminRoute) return <Loading label="Getting your space ready…" />;
 
   return (
     <>
-      <SiteHeader user={user} notifications={notifications} onLogout={logout} />
+      {!isAdminRoute && <SiteHeader user={user} notifications={notifications} onLogout={logout} />}
       {notice && <div className="toast-wrap"><div className={`toast toast-${notice.type}`}><span>{notice.message}</span><button onClick={() => setNotice(null)} aria-label="Dismiss">×</button></div></div>}
       <Routes>
         <Route path="/" element={<HomePage user={user} setNotice={setNotice} />} />
@@ -80,17 +84,20 @@ export default function App() {
         <Route path="/register" element={user ? <Navigate to="/dashboard" replace /> : <AuthPage mode="register" onAuth={saveSession} />} />
         <Route path="/auth/callback" element={<AuthCallback onAuth={saveSession} />} />
         <Route path="/dashboard" element={user ? <DashboardPage user={user} notifications={notifications} setNotice={setNotice} /> : <Navigate to="/login" replace />} />
-        <Route path="/admin" element={user?.roles?.includes('admin') ? <AdminPage setNotice={setNotice} /> : <Navigate to={user ? '/dashboard' : '/login'} replace />} />
+        <Route path="/admin" element={<AdminPage setNotice={setNotice} />} />
+        <Route path="/admin/login" element={<Navigate to="/admin" replace />} />
         <Route path="/support" element={user ? <SupportPage user={user} setNotice={setNotice} /> : <Navigate to="/login" replace />} />
         <Route path="*" element={<main className="empty-page"><h1>That page wandered off.</h1><a href="/">Back to the marketplace</a></main>} />
       </Routes>
-      <footer className="site-footer">
-        <div className="footer-inner">
-          <Link to="/" className="brand footer-brand"><span className="brand-mark">r.</span><span>rental<span className="brand-light">house</span></span></Link>
-          <span>Good things are better shared.</span>
-          <div><Link to="/support">Support</Link><span>© {new Date().getFullYear()} Rental House</span></div>
-        </div>
-      </footer>
+      {!isAdminRoute && (
+        <footer className="site-footer">
+          <div className="footer-inner">
+            <Link to="/" className="brand footer-brand"><span className="brand-mark">R</span><span>RentX</span></Link>
+            <span>Good things are better shared.</span>
+            <div><Link to="/support">Support</Link><span>© {new Date().getFullYear()} RentX</span></div>
+          </div>
+        </footer>
+      )}
     </>
   );
 }

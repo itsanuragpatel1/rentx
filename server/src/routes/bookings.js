@@ -169,7 +169,7 @@ router.post('/:id/pickup-code', requireAuth, otpLimiter, asyncHandler(async (req
 }));
 
 router.post('/:id/pickup', requireAuth, otpLimiter, asyncHandler(async (req, res) => {
-  const { otp, note = '' } = z.object({ otp: z.string().regex(/^\d{6}$/), note: z.string().max(1000) }).parse(req.body);
+  const { otp, note = '' } = z.object({ otp: z.string().regex(/^\d{6}$/), note: z.string().max(1000).optional().default('') }).parse(req.body);
   const booking = await Booking.findById(req.params.id).select('+pickupOtpHash +otpExpiresAt');
   if (!booking) throw httpError(404, 'Booking not found.');
   if (String(booking.owner) !== req.user.id) throw httpError(403, 'Only the listing owner can verify pickup.');
@@ -211,7 +211,7 @@ router.post('/:id/return-request', requireAuth, asyncHandler(async (req, res) =>
 }));
 
 router.post('/:id/return', requireAuth, otpLimiter, asyncHandler(async (req, res) => {
-  const { otp, note = '' } = z.object({ otp: z.string().regex(/^\d{6}$/), note: z.string().max(1000) }).parse(req.body);
+  const { otp, note = '' } = z.object({ otp: z.string().regex(/^\d{6}$/), note: z.string().max(1000).optional().default('') }).parse(req.body);
   const booking = await Booking.findById(req.params.id).select('+returnOtpHash +otpExpiresAt');
   if (!booking) throw httpError(404, 'Booking not found.');
   if (String(booking.owner) !== req.user.id) throw httpError(403, 'Only the listing owner can verify return.');
@@ -264,7 +264,7 @@ router.post('/:id/evidence/:phase', requireAuth, upload.single('image'), asyncHa
 router.post('/:id/disputes', requireAuth, asyncHandler(async (req, res) => {
   const { reason, evidenceUrls = [] } = z.object({
     reason: z.string().trim().min(20).max(3000),
-    evidenceUrls: z.array(z.string().url().refine(isCloudinaryUrl, 'Evidence must be uploaded to configured Cloudinary storage.')).max(10)
+    evidenceUrls: z.array(z.string().url().refine(isCloudinaryUrl, 'Evidence must be uploaded to configured Cloudinary storage.')).max(10).optional().default([])
   }).parse(req.body);
   const booking = await Booking.findById(req.params.id);
   if (!booking) throw httpError(404, 'Booking not found.');
@@ -293,7 +293,7 @@ router.post('/:id/disputes', requireAuth, asyncHandler(async (req, res) => {
 }));
 
 router.post('/:id/reviews', requireAuth, asyncHandler(async (req, res) => {
-  const { rating, comment = '' } = z.object({ rating: z.number().int().min(1).max(5), comment: z.string().max(1500) }).parse(req.body);
+  const { rating, comment = '' } = z.object({ rating: z.number().int().min(1).max(5), comment: z.string().max(1500).optional().default('') }).parse(req.body);
   const booking = await Booking.findById(req.params.id);
   if (!booking) throw httpError(404, 'Booking not found.');
   if (String(booking.renter) !== req.user.id) throw httpError(403, 'Only the renter can review this rental.');

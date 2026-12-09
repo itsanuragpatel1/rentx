@@ -1,6 +1,6 @@
-# Rental House
+# RentX
 
-A community rental marketplace built with React, Vite, Express, and MongoDB/Mongoose. Renters and owners use one account; admin operations are protected by a one-time bootstrap key. The interface is responsive and the API owns booking availability, verification, and state changes.
+A community rental marketplace called RentX, built with React, Vite, Express, and MongoDB/Mongoose. Renters and owners use one account; admin operations are protected by a one-time bootstrap key. The interface is responsive and the API owns booking availability, verification, and state changes.
 
 ## What is implemented
 
@@ -26,7 +26,7 @@ The payment workflow is intentionally simulated; it does not collect or move rea
 
 1. Copy `server/.env.example` to `server/.env` and set `MONGODB_URI` and a unique `JWT_SECRET` (at least 24 characters). Copy `client/.env.example` to `client/.env` if the API is not at `http://localhost:4000/api`.
 2. Run `npm install` from the repository root.
-3. Configure Cloudinary before uploading images. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` to receive email. In development, the API logs OTPs to the server console and returns a `developmentOtp` in its response, including when SMTP delivery fails; this fallback is disabled outside development.
+3. Configure Cloudinary before uploading images. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` to receive email. In development, the API logs OTPs to the server console and returns a `developmentOtp` in its response, including when SMTP delivery fails; this fallback is disabled outside development. The client and seeded item artwork load locally without external font/image CDNs.
 4. Optionally configure Google OAuth. The authorized callback URL must match `GOOGLE_CALLBACK_URL`, normally `http://localhost:4000/api/auth/google/callback`.
 5. Start both applications with `npm run dev`. The client is at `http://localhost:5173`, the API at `http://localhost:4000`, and health is checked at `/api/health`.
 6. To seed three publicly browsable listings and verified owner/renter demo accounts, run `npm run seed` after MongoDB is configured. Credentials are stored in [`demo-credentials.json`](demo-credentials.json); these fixed demo passwords are for local testing only. The seed command is disabled in production and does not upload images.

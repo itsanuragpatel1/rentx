@@ -9,4 +9,4 @@ if (env.NODE_ENV === 'production' && env.JWT_SECRET === 'local-development-secre
 
 await connectDatabase();
 scheduleOverdueChecks();
-app.listen(env.PORT, () => console.log(`Rental House API listening on http://localhost:${env.PORT}`));
+app.listen(env.PORT, () => console.log(`RentX API listening on http://localhost:${env.PORT}`));

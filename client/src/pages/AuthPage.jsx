@@ -15,6 +15,14 @@ export default function AuthPage({ mode, onAuth }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    setStage(isRegister ? 'details' : 'login');
+    setLoginMethod('password');
+    setForm({ name: '', email: '', password: '', code: '' });
+    setDevelopmentOtp('');
+    setError('');
+  }, [mode]);
+
+  useEffect(() => {
     const oauthError = new URLSearchParams(location.search).get('error');
     if (oauthError === 'google_unavailable') setError('Google sign-in is not configured for this deployment.');
     else if (oauthError === 'google_failed') setError('Google sign-in could not be completed. Please try again.');
@@ -61,7 +69,7 @@ export default function AuthPage({ mode, onAuth }) {
 
   return <main className="auth-page">
     <div className="auth-side">
-      <div className="auth-side-mark"><Sparkles size={18} /> GOOD THINGS ARE BETTER SHARED</div>
+      <div className="auth-side-mark"><Sparkles size={18} /> Good things are better shared</div>
       <h1>{stage === 'verify' ? <>Just one<br /><em>little check.</em></> : <>A little less<br /><em>stuff. A lot<br />more life.</em></>}</h1>
       <p>{stage === 'verify' ? 'A quick email check keeps your neighborhood marketplace safe for everyone.' : 'Borrow from your neighbors. Share what you have. Make room for a little more living.'}</p>
       <div className="auth-side-foot"><span><ShieldCheck size={16} /> Protected by thoughtful people</span><span>01 / 03</span></div>
@@ -72,7 +80,7 @@ export default function AuthPage({ mode, onAuth }) {
       <div className="auth-form-wrap">
         {stage === 'verify' || stage === 'otpLogin' ? <>
           <div className="auth-icon"><Mail size={21} /></div>
-          <span className="eyebrow muted-eyebrow">CHECK YOUR INBOX</span>
+          <span className="eyebrow muted-eyebrow">Check your inbox</span>
           <h2>{stage === 'verify' ? 'Verify your email.' : 'Your sign-in code.'}</h2>
           <p className="auth-description">We sent a six-digit code to <strong>{form.email}</strong>. Pop it in here to continue.</p>
           {developmentOtp && <div className="dev-code">Local development code: <strong>{developmentOtp}</strong></div>}
@@ -83,9 +91,9 @@ export default function AuthPage({ mode, onAuth }) {
           </form>
           <button className="text-button resend-button" onClick={resend}>Didn’t get a code? Send a new one</button>
         </> : <>
-          <span className="eyebrow muted-eyebrow">{isRegister ? 'YOUR NEIGHBORHOOD IS WAITING' : 'GOOD TO HAVE YOU BACK'}</span>
-          <h2>{isRegister ? 'Make yourself at home.' : 'Welcome back.'}</h2>
-          <p className="auth-description">{isRegister ? 'One account for borrowing, lending, and a little more living.' : 'Pick up right where you left off.'}</p>
+          <span className="eyebrow muted-eyebrow">{isRegister ? 'Your neighborhood is waiting' : 'Good to have you back'}</span>
+          <h2>{isRegister ? 'Join RentX.' : 'Welcome back.'}</h2>
+          <p className="auth-description">{isRegister ? 'One account for borrowing and sharing with your community.' : 'Pick up right where you left off.'}</p>
           <a className="google-button" href={`${api.defaults.baseURL}/auth/google`}><span className="google-g">G</span> Continue with Google</a>
           <div className="form-or"><span /> OR WITH EMAIL <span /></div>
           <form onSubmit={submit} className="auth-form">
@@ -97,7 +105,7 @@ export default function AuthPage({ mode, onAuth }) {
             {error && <p className="form-error">{error}</p>}
             <button disabled={busy} className="button button-dark button-wide">{busy ? 'One moment…' : isRegister ? 'Create your account' : stage === 'otpSend' ? 'Send sign-in code' : 'Sign in'} <ArrowRight size={17} /></button>
           </form>
-          <p className="auth-switch">{isRegister ? 'Already part of the neighborhood?' : 'New to Rental House?'} <Link to={isRegister ? '/login' : '/register'}>{isRegister ? 'Sign in' : 'Create an account'}</Link></p>
+          <p className="auth-switch">{isRegister ? 'Already part of the neighborhood?' : 'New to RentX?'} <Link to={isRegister ? '/login' : '/register'}>{isRegister ? 'Sign in' : 'Create an account'}</Link></p>
           <p className="auth-terms">By continuing, you agree to our community guidelines and terms of service.</p>
         </>}
         <div className="auth-points"><span><Check size={14} /> Free to join</span><span><Check size={14} /> Protected rentals</span><span><Check size={14} /> Good neighbors only</span></div>
