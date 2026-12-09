@@ -12,6 +12,7 @@ const bookingSchema = new mongoose.Schema({
   owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   startAt: { type: Date, required: true },
   endAt: { type: Date, required: true },
+  orderType: { type: String, enum: ['rent', 'buy'], default: 'rent', index: true },
   status: {
     type: String,
     enum: ['requested', 'approved', 'confirmed', 'active', 'return_requested', 'completed', 'overdue', 'cancelled', 'disputed'],
@@ -21,6 +22,7 @@ const bookingSchema = new mongoose.Schema({
   payment: {
     status: { type: String, enum: ['unpaid', 'paid', 'refunded', 'settled'], default: 'unpaid' },
     amount: { type: Number, required: true },
+    deliveryFee: { type: Number, default: 0 },
     depositAmount: { type: Number, required: true },
     method: { type: String, default: 'simulated' },
     paidAt: Date,
@@ -32,6 +34,20 @@ const bookingSchema = new mongoose.Schema({
   pickupEvidence: { type: evidenceSchema, default: () => ({}) },
   returnEvidence: { type: evidenceSchema, default: () => ({}) },
   actualReturnedAt: Date,
+  fulfillment: {
+    mode: { type: String, enum: ['self_pickup', 'delivery'], default: 'self_pickup' },
+    pickupAddress: { type: String, trim: true, maxlength: 300 },
+    dropAddress: { type: String, trim: true, maxlength: 300 },
+    trackingStatus: {
+      type: String,
+      enum: ['not_required', 'pending_dispatch', 'pickup_scheduled', 'out_for_delivery', 'delivered', 'return_pickup_scheduled', 'returned'],
+      default: 'not_required'
+    },
+    trackingCode: { type: String, trim: true, maxlength: 80 },
+    courierName: { type: String, trim: true, maxlength: 120 },
+    trackingNote: { type: String, trim: true, maxlength: 500 },
+    updatedAt: Date
+  },
   recoveryCase: {
     openedAt: Date,
     status: { type: String, enum: ['open', 'resolved', 'closed'] },

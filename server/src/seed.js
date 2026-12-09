@@ -10,39 +10,141 @@ if (env.NODE_ENV === 'production') throw new Error('Demo seed data is disabled i
 
 const demoData = JSON.parse(await readFile(new URL('../../demo-credentials.json', import.meta.url), 'utf8'));
 const accounts = new Map();
+
+const legacyDemoTitles = [
+  'The weekend camping kit',
+  'Cordless drill & project set',
+  'Pocket projector for movie night'
+];
+
 const examples = [
   {
     owner: 'owner',
-    title: 'The weekend camping kit',
+    title: 'Quechua 3-Person Trekking & Camping Kit',
     category: 'outdoor',
-    description: 'A complete, well-loved setup for a weekend outside. Includes a two-person tent, sleeping pads, lantern, and compact camp stove. Everything is clean and ready to go.',
-    pricePerDay: 24,
-    deposit: 80,
-    city: 'Brooklyn',
-    address: 'Park Slope pickup',
-    image: '/demo/camping.svg'
+    description: 'Complete Coorg and Western Ghats weekend trekking setup with a waterproof 3-person dome tent, two foam sleeping mats, rechargeable camp lantern, and compact gas stove.',
+    pricePerDay: 450,
+    deposit: 2000,
+    allowBuy: true,
+    buyPrice: 6800,
+    city: 'Bengaluru',
+    address: '100 Feet Road, Indiranagar',
+    image: {
+      url: 'https://res.cloudinary.com/dmg0a7wv7/image/upload/v1796857052/rental-marketplace/seed/rivazy9vlsos7v0v7u2o.jpg',
+      publicId: 'rental-marketplace/seed/rivazy9vlsos7v0v7u2o'
+    }
   },
   {
     owner: 'owner',
-    title: 'Cordless drill & project set',
+    title: 'Bosch 18V Cordless Hammer Drill & Bit Kit',
     category: 'tools',
-    description: 'Reliable 18V cordless drill with two batteries, charger, and a tidy set of driver bits. Great for furniture, shelves, and all those little home projects.',
-    pricePerDay: 15,
-    deposit: 60,
-    city: 'Brooklyn',
-    address: 'Fort Greene pickup',
-    image: '/demo/tools.svg'
+    description: 'Heavy-duty 18V cordless hammer drill with two lithium-ion battery packs, fast charger, and a complete masonry, wood, and screwdriver bit case for home DIY projects.',
+    pricePerDay: 300,
+    deposit: 1500,
+    allowBuy: true,
+    buyPrice: 5400,
+    city: 'Pune',
+    address: 'Lane 6, Koregaon Park',
+    image: {
+      url: 'https://res.cloudinary.com/dmg0a7wv7/image/upload/v1796857053/rental-marketplace/seed/nkc81ub3oirjkfo3lxr8.jpg',
+      publicId: 'rental-marketplace/seed/nkc81ub3oirjkfo3lxr8'
+    }
   },
   {
     owner: 'owner-two',
-    title: 'Pocket projector for movie night',
+    title: 'BenQ Full HD Portable Cinema Projector',
     category: 'electronics',
-    description: 'A bright little portable projector with HDMI and USB-C cables. Pair it with a laptop for a cozy movie night or a backyard presentation.',
-    pricePerDay: 28,
-    deposit: 100,
-    city: 'Queens',
-    address: 'Astoria pickup',
-    image: '/demo/projector.svg'
+    description: 'Bright 1080p portable home projector with tabletop tripod, HDMI cable, and USB-C adapter. Great for terrace movie nights, IPL screenings, or family events.',
+    pricePerDay: 650,
+    deposit: 3500,
+    allowBuy: true,
+    buyPrice: 18500,
+    city: 'Mumbai',
+    address: 'Pali Hill, Bandra West',
+    image: {
+      url: 'https://res.cloudinary.com/dmg0a7wv7/image/upload/v1796857054/rental-marketplace/seed/pmwhxdylrp3ygge8blfc.jpg',
+      publicId: 'rental-marketplace/seed/pmwhxdylrp3ygge8blfc'
+    }
+  },
+  {
+    owner: 'owner-two',
+    title: 'Sony Alpha Mirrorless Camera with 28-70mm Lens',
+    category: 'electronics',
+    description: 'Full-frame mirrorless camera with 28-70mm zoom lens, petal lens hood, strap, and dual batteries. Ideal for weddings, travel shoots, and creator reels.',
+    pricePerDay: 1400,
+    deposit: 8000,
+    allowBuy: true,
+    buyPrice: 58000,
+    city: 'New Delhi',
+    address: 'Hauz Khas Village, South Delhi',
+    image: {
+      url: 'https://res.cloudinary.com/dmg0a7wv7/image/upload/v1796857055/rental-marketplace/seed/rr8whh8eu7dukvdvhgan.jpg',
+      publicId: 'rental-marketplace/seed/rr8whh8eu7dukvdvhgan'
+    }
+  },
+  {
+    owner: 'owner',
+    title: 'JBL PartyBox 310 Portable Bluetooth Speaker',
+    category: 'events',
+    description: 'High-power 240W portable party speaker with dynamic light ring, mic/guitar inputs, and 18-hour battery backup for house parties, sangeet nights, and rooftop gatherings.',
+    pricePerDay: 900,
+    deposit: 4000,
+    allowBuy: true,
+    buyPrice: 28900,
+    city: 'Hyderabad',
+    address: 'Road No. 36, Jubilee Hills',
+    image: {
+      url: 'https://res.cloudinary.com/dmg0a7wv7/image/upload/v1796857056/rental-marketplace/seed/ihvbbeczcya7lvofsqme.jpg',
+      publicId: 'rental-marketplace/seed/ihvbbeczcya7lvofsqme'
+    }
+  },
+  {
+    owner: 'owner-two',
+    title: 'Karcher High-Pressure Washer & Patio Cleaner',
+    category: 'home',
+    description: 'Compact 130-bar electric pressure washer with variable spray lance, detergent nozzle, and 6-metre hose for car washing, balcony tiles, and driveway deep cleaning.',
+    pricePerDay: 350,
+    deposit: 1500,
+    allowBuy: true,
+    buyPrice: 8200,
+    city: 'Chennai',
+    address: 'Gandhi Nagar, Adyar',
+    image: {
+      url: 'https://res.cloudinary.com/dmg0a7wv7/image/upload/v1796857057/rental-marketplace/seed/xwfvjp7rxbknmulhnza1.jpg',
+      publicId: 'rental-marketplace/seed/xwfvjp7rxbknmulhnza1'
+    }
+  },
+  {
+    owner: 'owner',
+    title: 'Firefox Road Runner Pro Hybrid Bicycle + Helmet',
+    category: 'vehicles',
+    description: '21-speed lightweight alloy hybrid bicycle serviced monthly, paired with an adjustable safety helmet and U-lock for morning fitness rides or city commutes.',
+    pricePerDay: 280,
+    deposit: 1200,
+    allowBuy: true,
+    buyPrice: 11500,
+    city: 'Jaipur',
+    address: 'Gaurav Tower Marg, Malviya Nagar',
+    image: {
+      url: 'https://res.cloudinary.com/dmg0a7wv7/image/upload/v1796857058/rental-marketplace/seed/xvrggde6a6ux0copju9h.jpg',
+      publicId: 'rental-marketplace/seed/xvrggde6a6ux0copju9h'
+    }
+  },
+  {
+    owner: 'owner-two',
+    title: 'GoPro Hero 12 Action Camera & Adventure Mounts',
+    category: 'outdoor',
+    description: 'Waterproof 5.3K action camera bundle with floating hand grip, chest harness, helmet mount, and two Enduro batteries—ready for Goa, Rishikesh, or Ladakh trips.',
+    pricePerDay: 750,
+    deposit: 4500,
+    allowBuy: true,
+    buyPrice: 24500,
+    city: 'Mumbai',
+    address: 'Hiranandani Gardens, Powai',
+    image: {
+      url: 'https://res.cloudinary.com/dmg0a7wv7/image/upload/v1796857059/rental-marketplace/seed/lsusgz02ltskpjdsazou.jpg',
+      publicId: 'rental-marketplace/seed/lsusgz02ltskpjdsazou'
+    }
   }
 ];
 
@@ -68,6 +170,8 @@ try {
     accounts.set(account.id, user);
   }
 
+  await Listing.deleteMany({ title: { $in: legacyDemoTitles } });
+
   for (const example of examples) {
     const owner = accounts.get(example.owner);
     const { image, ...listingData } = example;
@@ -79,7 +183,7 @@ try {
           owner: owner.id,
           location: { city: listingData.city, address: listingData.address },
           status: 'approved',
-          images: [{ url: image }],
+          images: [image],
           reviewCount: 0,
           averageRating: 0
         }
@@ -88,7 +192,7 @@ try {
     );
   }
 
-  console.log(`Seeded ${accounts.size} verified demo accounts and ${examples.length} approved sample listings.`);
+  console.log(`Seeded ${accounts.size} verified demo accounts and ${examples.length} approved Indian marketplace listings.`);
   console.log('Demo account passwords are in demo-credentials.json. Keep these accounts local and never use them in production.');
 } finally {
   await mongoose.disconnect();

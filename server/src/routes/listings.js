@@ -17,6 +17,8 @@ const listingInput = z.object({
   category: z.enum(['electronics', 'tools', 'outdoor', 'home', 'events', 'vehicles', 'other']),
   pricePerDay: z.number().positive().max(1000000),
   deposit: z.number().min(0).max(10000000),
+  allowBuy: z.boolean().optional().default(false),
+  buyPrice: z.number().positive().max(10000000).optional(),
   city: z.string().trim().min(2).max(100),
   address: z.string().trim().min(3).max(250),
   images: z.array(z.object({
@@ -52,6 +54,7 @@ router.get('/mine', requireAuth, asyncHandler(async (req, res) => {
 router.post('/', requireAuth, asyncHandler(async (req, res) => {
   if (req.user.kyc.status !== 'approved') throw httpError(403, 'Complete identity verification before publishing a listing.');
   const data = listingInput.parse(req.body);
+  if (data.allowBuy && !data.buyPrice) throw httpError(400, 'Enter a final Buy Now price when selling is enabled.');
   const listing = await Listing.create({
     owner: req.user.id,
     title: data.title,
@@ -59,6 +62,8 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
     category: data.category,
     pricePerDay: data.pricePerDay,
     deposit: data.deposit,
+    allowBuy: data.allowBuy,
+    buyPrice: data.allowBuy ? data.buyPrice : undefined,
     location: { city: data.city, address: data.address },
     images: data.images
   });
@@ -90,6 +95,10 @@ router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
   if (data.category !== undefined) listing.category = data.category;
   if (data.pricePerDay !== undefined) listing.pricePerDay = data.pricePerDay;
   if (data.deposit !== undefined) listing.deposit = data.deposit;
+  if (data.allowBuy !== undefined) listing.allowBuy = data.allowBuy;
+  if (data.buyPrice !== undefined) listing.buyPrice = data.buyPrice;
+  if (!listing.allowBuy) listing.buyPrice = undefined;
+  else if (!listing.buyPrice) throw httpError(400, 'Enter a final Buy Now price when selling is enabled.');
   if (data.city !== undefined) listing.location.city = data.city;
   if (data.address !== undefined) listing.location.address = data.address;
   if (data.images !== undefined) listing.images = data.images;

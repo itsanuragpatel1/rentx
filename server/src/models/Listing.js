@@ -7,6 +7,8 @@ const listingSchema = new mongoose.Schema({
   category: { type: String, enum: ['electronics', 'tools', 'outdoor', 'home', 'events', 'vehicles', 'other'], required: true, index: true },
   pricePerDay: { type: Number, required: true, min: 1 },
   deposit: { type: Number, required: true, min: 0 },
+  allowBuy: { type: Boolean, default: false },
+  buyPrice: { type: Number, min: 1 },
   location: {
     city: { type: String, required: true, trim: true, index: true },
     address: { type: String, required: true, trim: true },

@@ -13,6 +13,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { httpError } from '../middleware/errors.js';
 import { createBookingWithAvailability } from '../services/availability.js';
+import { calculateDeliveryFee } from '../services/bookingRules.js';
 import { notifyUser } from '../services/notifications.js';
 import { uploadImage } from '../services/uploads.js';
 
@@ -25,7 +26,7 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 *
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) return done(httpError(400, 'Upload a JPEG, PNG, or WebP image.'));
   done(null, true);
 } });
-const populateBooking = (query) => query.populate('listing', 'title category location images pricePerDay deposit')
+const populateBooking = (query) => query.populate('listing', 'title category location images pricePerDay deposit allowBuy buyPrice')
   .populate('renter', 'name email avatarUrl').populate('owner', 'name email avatarUrl');
 const hashOtp = (otp) => createHash('sha256').update(otp).digest('hex');
 const createOtp = () => String(randomInt(100000, 1000000));
@@ -54,23 +55,96 @@ router.get('/', requireAuth, asyncHandler(async (req, res) => {
 }));
 
 router.post('/', requireAuth, asyncHandler(async (req, res) => {
-  const { listingId, startAt, endAt } = z.object({
+  const { listingId, startAt, endAt, fulfillmentMode, dropAddress } = z.object({
     listingId: z.string().regex(/^[a-f\d]{24}$/i),
     startAt: z.coerce.date(),
-    endAt: z.coerce.date()
+    endAt: z.coerce.date(),
+    fulfillmentMode: z.enum(['self_pickup', 'delivery']).optional().default('self_pickup'),
+    dropAddress: z.string().trim().max(300).optional().default('')
   }).parse(req.body);
   if (endAt <= startAt) throw httpError(400, 'The return date must be after the pickup date.');
   if (startAt < new Date(Date.now() - 60000)) throw httpError(400, 'The pickup date must be in the future.');
+  if (fulfillmentMode === 'delivery' && dropAddress.length < 6) {
+    throw httpError(400, 'Enter a complete delivery drop address (at least 6 characters).');
+  }
   if (req.user.kyc.status !== 'approved') throw httpError(403, 'Complete identity verification before booking.');
   const listing = await Listing.findOne({ _id: listingId, status: 'approved' });
   if (!listing) throw httpError(404, 'Listing not found.');
   if (String(listing.owner) === req.user.id) throw httpError(400, 'You cannot book your own listing.');
-  const booking = await createBookingWithAvailability({ listing, renter: req.user.id, startAt, endAt });
+  const booking = await createBookingWithAvailability({
+    listing,
+    renter: req.user.id,
+    startAt,
+    endAt,
+    fulfillmentMode,
+    dropAddress
+  });
+  const modeSummary = fulfillmentMode === 'delivery' ? ' (delivery requested)' : ' (direct pickup)';
   await Promise.all([
-    notifyUser(listing.owner, { type: 'booking', title: 'New rental request', message: `${req.user.name} requested ${listing.title}.`, href: '/dashboard' }),
+    notifyUser(listing.owner, { type: 'booking', title: 'New rental request', message: `${req.user.name} requested ${listing.title}${modeSummary}.`, href: '/dashboard' }),
     notifyUser(req.user.id, { type: 'booking', title: 'Request sent', message: `Your request for ${listing.title} is with the owner.`, href: '/dashboard' })
   ]);
   res.status(201).json({ booking });
+}));
+
+router.post('/buy', requireAuth, asyncHandler(async (req, res) => {
+  const { listingId, fulfillmentMode, dropAddress } = z.object({
+    listingId: z.string().regex(/^[a-f\d]{24}$/i),
+    fulfillmentMode: z.enum(['self_pickup', 'delivery']).optional().default('self_pickup'),
+    dropAddress: z.string().trim().max(300).optional().default('')
+  }).parse(req.body);
+  if (fulfillmentMode === 'delivery' && dropAddress.length < 6) {
+    throw httpError(400, 'Enter a complete delivery drop address (at least 6 characters).');
+  }
+  if (req.user.kyc.status !== 'approved') throw httpError(403, 'Complete identity verification before purchasing.');
+  const listing = await Listing.findOne({ _id: listingId, status: 'approved' });
+  if (!listing) throw httpError(404, 'Listing not found.');
+  if (!listing.allowBuy || !listing.buyPrice) throw httpError(409, 'This listing is available for rent only.');
+  if (String(listing.owner) === req.user.id) throw httpError(400, 'You cannot buy your own listing.');
+
+  const deliveryFee = calculateDeliveryFee(fulfillmentMode);
+  const pickupAddress = [listing.location?.address, listing.location?.city].filter(Boolean).join(', ');
+  const isDelivery = fulfillmentMode === 'delivery';
+  const pickupOtp = createOtp();
+  const startAt = new Date();
+  const endAt = new Date(startAt.getTime() + 24 * 60 * 60 * 1000);
+
+  const booking = await Booking.create({
+    listing: listing._id,
+    renter: req.user.id,
+    owner: listing.owner,
+    orderType: 'buy',
+    startAt,
+    endAt,
+    status: 'confirmed',
+    pickupOtpHash: hashOtp(pickupOtp),
+    otpExpiresAt: new Date(startAt.getTime() + 7 * 24 * 60 * 60 * 1000),
+    fulfillment: {
+      mode: fulfillmentMode,
+      pickupAddress,
+      dropAddress: isDelivery ? dropAddress : '',
+      trackingStatus: isDelivery ? 'pending_dispatch' : 'not_required',
+      trackingCode: isDelivery ? `RX-${randomUUID().slice(0, 8).toUpperCase()}` : '',
+      trackingNote: isDelivery ? 'Buy Now order awaiting dispatch.' : '',
+      updatedAt: new Date()
+    },
+    payment: {
+      status: 'paid',
+      amount: listing.buyPrice + deliveryFee,
+      deliveryFee,
+      depositAmount: 0,
+      method: 'simulated',
+      paidAt: new Date(),
+      reference: `SIM-BUY-${randomUUID()}`
+    }
+  });
+
+  const modeSummary = isDelivery ? ' (pickup & drop delivery)' : ' (direct pickup)';
+  await Promise.all([
+    notifyUser(listing.owner, { type: 'booking', title: 'New Buy Now order', message: `${req.user.name} purchased ${listing.title}${modeSummary}. Ask for handoff code ${pickupOtp} or track delivery.`, href: '/dashboard' }),
+    notifyUser(req.user.id, { type: 'booking', title: 'Purchase confirmed', message: `Your Buy Now order for ${listing.title} is confirmed. Handoff code: ${pickupOtp}.`, href: '/dashboard' })
+  ]);
+  res.status(201).json({ booking, pickupOtp });
 }));
 
 router.get('/:id', requireAuth, asyncHandler(async (req, res) => {
@@ -177,19 +251,28 @@ router.post('/:id/pickup', requireAuth, otpLimiter, asyncHandler(async (req, res
   if (Date.now() < booking.startAt.getTime()) throw httpError(409, 'Pickup verification is available from the scheduled start time.');
   if (!booking.otpExpiresAt || booking.otpExpiresAt < new Date()) throw httpError(400, 'The pickup code has expired. Contact support.');
   if (!matchesOtp(booking.pickupOtpHash, otp)) throw httpError(400, 'Pickup code is incorrect.');
+  const nextStatus = booking.orderType === 'buy' ? 'completed' : 'active';
+  const set = { status: nextStatus, pickupEvidence: { note, submittedAt: new Date(), urls: booking.pickupEvidence?.urls || [] } };
+  if (booking.orderType === 'buy') set.actualReturnedAt = new Date();
   const updated = await Booking.findOneAndUpdate(
     { _id: booking.id, owner: req.user.id, status: 'confirmed', pickupOtpHash: booking.pickupOtpHash, otpExpiresAt: { $gte: new Date() } },
-    { $set: { status: 'active', pickupEvidence: { note, submittedAt: new Date(), urls: booking.pickupEvidence?.urls || [] } }, $unset: { pickupOtpHash: 1, otpExpiresAt: 1 } },
+    { $set: set, $unset: { pickupOtpHash: 1, otpExpiresAt: 1 } },
     { new: true, runValidators: true }
   );
   if (!updated) throw httpError(409, 'Pickup has already been verified or the code expired.');
-  await notifyUser(booking.renter, { type: 'booking', title: 'Rental picked up', message: 'Pickup is verified. Record condition evidence in your booking details.', href: '/dashboard' });
+  await notifyUser(booking.renter, {
+    type: 'booking',
+    title: booking.orderType === 'buy' ? 'Purchase handoff completed' : 'Rental picked up',
+    message: booking.orderType === 'buy' ? 'Your purchased item handoff is complete.' : 'Pickup is verified. Record condition evidence in your booking details.',
+    href: '/dashboard'
+  });
   res.json({ booking: updated });
 }));
 
 router.post('/:id/return-request', requireAuth, asyncHandler(async (req, res) => {
   const booking = await Booking.findById(req.params.id).select('+returnOtpHash +otpExpiresAt');
   if (!booking) throw httpError(404, 'Booking not found.');
+  if (booking.orderType === 'buy') throw httpError(409, 'Purchased items do not require a return.');
   if (String(booking.renter) !== req.user.id) throw httpError(403, 'Only the renter can request a return handoff.');
   const canStartReturn = ['active', 'overdue'].includes(booking.status);
   const canRenewReturn = booking.status === 'return_requested' && booking.otpExpiresAt && booking.otpExpiresAt < new Date();

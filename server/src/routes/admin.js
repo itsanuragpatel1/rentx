@@ -17,7 +17,7 @@ const router = Router();
 router.use(requireAuth, requireRole('admin'));
 
 router.get('/metrics', asyncHandler(async (_req, res) => {
-  const [users, listings, bookings, pendingListings, openDisputes, openTickets, openRecovery, revenue] = await Promise.all([
+  const [users, listings, bookings, pendingListings, openDisputes, openTickets, openRecovery, activeDeliveries, revenue] = await Promise.all([
     User.countDocuments({ disabledAt: null }),
     Listing.countDocuments({ status: 'approved' }),
     Booking.countDocuments(),
@@ -25,9 +25,10 @@ router.get('/metrics', asyncHandler(async (_req, res) => {
     Dispute.countDocuments({ status: { $in: ['open', 'reviewing'] } }),
     SupportTicket.countDocuments({ status: { $ne: 'resolved' } }),
     Booking.countDocuments({ 'recoveryCase.status': 'open' }),
+    Booking.countDocuments({ 'fulfillment.mode': 'delivery', status: { $nin: ['cancelled', 'completed'] } }),
     Booking.aggregate([{ $match: { 'payment.status': { $in: ['paid', 'settled'] } } }, { $group: { _id: null, amount: { $sum: { $add: ['$payment.amount', '$payment.depositAmount'] } } } }])
   ]);
-  res.json({ metrics: { users, listings, bookings, pendingListings, openDisputes, openTickets, openRecovery, simulatedPaymentVolume: revenue[0]?.amount || 0 } });
+  res.json({ metrics: { users, listings, bookings, pendingListings, openDisputes, openTickets, openRecovery, activeDeliveries, simulatedPaymentVolume: revenue[0]?.amount || 0 } });
 }));
 
 router.get('/listings', asyncHandler(async (_req, res) => {
@@ -136,6 +137,53 @@ router.patch('/disputes/:id', asyncHandler(async (req, res) => {
     notifyUser(booking.owner, { type: 'dispute', title: 'Dispute resolved', message: resolution, href: '/dashboard' })
   ]);
   res.json({ dispute, booking });
+}));
+
+router.get('/deliveries', asyncHandler(async (_req, res) => {
+  const bookings = await Booking.find({ 'fulfillment.mode': 'delivery' })
+    .populate('listing', 'title location images')
+    .populate('renter', 'name email')
+    .populate('owner', 'name email')
+    .sort({ createdAt: -1 })
+    .limit(100);
+  res.json({ bookings });
+}));
+
+router.patch('/deliveries/:id', asyncHandler(async (req, res) => {
+  const { trackingStatus, trackingCode = '', courierName = '', trackingNote = '' } = z.object({
+    trackingStatus: z.enum(['pending_dispatch', 'pickup_scheduled', 'out_for_delivery', 'delivered', 'return_pickup_scheduled', 'returned']),
+    trackingCode: z.string().trim().max(80).optional().default(''),
+    courierName: z.string().trim().max(120).optional().default(''),
+    trackingNote: z.string().trim().max(500).optional().default('')
+  }).parse(req.body);
+  const booking = await Booking.findById(req.params.id);
+  if (!booking) throw httpError(404, 'Booking not found.');
+  if (booking.fulfillment?.mode !== 'delivery') {
+    throw httpError(409, 'Tracking updates apply only to delivery bookings.');
+  }
+  booking.fulfillment.trackingStatus = trackingStatus;
+  if (trackingCode) booking.fulfillment.trackingCode = trackingCode;
+  booking.fulfillment.courierName = courierName;
+  booking.fulfillment.trackingNote = trackingNote;
+  booking.fulfillment.updatedAt = new Date();
+  await booking.save();
+  const statusLabel = trackingStatus.replaceAll('_', ' ');
+  const codeText = booking.fulfillment.trackingCode ? ` (Tracking ID: ${booking.fulfillment.trackingCode})` : '';
+  await Promise.all([
+    notifyUser(booking.renter, {
+      type: 'booking',
+      title: `Delivery update: ${statusLabel}`,
+      message: `${trackingNote || `Your delivery status is now ${statusLabel}.`}${codeText}`,
+      href: '/dashboard'
+    }),
+    notifyUser(booking.owner, {
+      type: 'booking',
+      title: `Logistics update: ${statusLabel}`,
+      message: `${trackingNote || `Pickup & drop status is now ${statusLabel}.`}${codeText}`,
+      href: '/dashboard'
+    })
+  ]);
+  res.json({ booking });
 }));
 
 router.get('/support', asyncHandler(async (_req, res) => {

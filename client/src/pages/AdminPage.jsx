@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowRight, BadgeCheck, ClipboardCheck, FileText, Gavel, HeartHandshake, LifeBuoy, ListChecks, LockKeyhole, LogOut, ShieldCheck, Users, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowRight, BadgeCheck, ClipboardCheck, FileText, Gavel, HeartHandshake, LifeBuoy, ListChecks, LockKeyhole, LogOut, MapPin, ShieldCheck, Truck, Users, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { adminApi, getErrorMessage } from '../api.js';
@@ -6,7 +6,15 @@ import Loading from '../components/Loading.jsx';
 import { money } from '../format.js';
 
 const date = (value) => new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-const emptyData = { metrics: {}, listings: [], applicants: [], disputes: [], recovery: [], tickets: [] };
+const emptyData = { metrics: {}, listings: [], applicants: [], disputes: [], recovery: [], deliveries: [], tickets: [] };
+const trackingStatuses = [
+  ['pending_dispatch', 'Pending dispatch'],
+  ['pickup_scheduled', 'Pickup scheduled'],
+  ['out_for_delivery', 'Out for delivery'],
+  ['delivered', 'Delivered'],
+  ['return_pickup_scheduled', 'Return pickup scheduled'],
+  ['returned', 'Returned']
+];
 
 export default function AdminPage({ setNotice }) {
   const [adminUser, setAdminUser] = useState(() => {
@@ -20,6 +28,7 @@ export default function AdminPage({ setNotice }) {
   const [data, setData] = useState(emptyData);
   const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState({});
+  const [trackingDrafts, setTrackingDrafts] = useState({});
 
   const clearAdminSession = useCallback((message) => {
     localStorage.removeItem('rental_admin_token');
@@ -53,22 +62,34 @@ export default function AdminPage({ setNotice }) {
     if (!adminUser) return;
     setLoading(true);
     try {
-      const [metrics, listings, kyc, disputes, recovery, tickets] = await Promise.all([
+      const [metrics, listings, kyc, disputes, recovery, deliveries, tickets] = await Promise.all([
         adminApi.get('/admin/metrics'),
         adminApi.get('/admin/listings'),
         adminApi.get('/admin/kyc'),
         adminApi.get('/admin/disputes'),
         adminApi.get('/admin/recovery'),
+        adminApi.get('/admin/deliveries'),
         adminApi.get('/admin/support')
       ]);
+      const deliveryRows = deliveries.data.bookings || [];
       setData({
         metrics: metrics.data.metrics,
         listings: listings.data.listings,
         applicants: kyc.data.applicants,
         disputes: disputes.data.disputes,
         recovery: recovery.data.bookings,
+        deliveries: deliveryRows,
         tickets: tickets.data.tickets
       });
+      setTrackingDrafts(Object.fromEntries(deliveryRows.map((booking) => [
+        booking._id,
+        {
+          trackingStatus: booking.fulfillment?.trackingStatus === 'not_required' ? 'pending_dispatch' : (booking.fulfillment?.trackingStatus || 'pending_dispatch'),
+          courierName: booking.fulfillment?.courierName || '',
+          trackingCode: booking.fulfillment?.trackingCode || '',
+          trackingNote: booking.fulfillment?.trackingNote || ''
+        }
+      ])));
     } catch (error) { setNotice({ type: 'error', message: getErrorMessage(error) }); }
     finally { setLoading(false); }
   }, [adminUser, setNotice]);
@@ -117,6 +138,7 @@ export default function AdminPage({ setNotice }) {
     ['overview', 'Overview', <ClipboardCheck size={16} />],
     ['listings', `Listings · ${metrics.pendingListings || 0}`, <ListChecks size={16} />],
     ['identity', `Identity · ${data.applicants.length}`, <ShieldCheck size={16} />],
+    ['deliveries', `Deliveries · ${data.deliveries.length}`, <Truck size={16} />],
     ['disputes', `Disputes · ${data.disputes.length}`, <Gavel size={16} />],
     ['recovery', `Recovery · ${data.recovery.filter((item) => item.recoveryCase?.status === 'open').length}`, <AlertTriangle size={16} />],
     ['support', `Support · ${data.tickets.length}`, <LifeBuoy size={16} />]
@@ -195,6 +217,7 @@ export default function AdminPage({ setNotice }) {
                 <div className="admin-queue-grid">
                   <QueueCard title="Listing reviews" value={metrics.pendingListings} text="New listings awaiting approval." icon={<ListChecks size={18} />} onClick={() => setTab('listings')} />
                   <QueueCard title="Private identity checks" value={data.applicants.length} text="KYC documents visible to admins only." icon={<ShieldCheck size={18} />} onClick={() => setTab('identity')} />
+                  <QueueCard title="Pickup & drop deliveries" value={metrics.activeDeliveries ?? data.deliveries.length} text="Manage pickup/drop addresses and live tracking." icon={<Truck size={18} />} onClick={() => setTab('deliveries')} />
                   <QueueCard title="Open disputes" value={metrics.openDisputes} text="Cases waiting for deposit settlement." icon={<Gavel size={18} />} onClick={() => setTab('disputes')} />
                   <QueueCard title="Recovery cases" value={metrics.openRecovery} text="Overdue returns needing attention." icon={<AlertTriangle size={18} />} onClick={() => setTab('recovery')} />
                 </div>
@@ -213,7 +236,7 @@ export default function AdminPage({ setNotice }) {
                           <span className="eyebrow muted-eyebrow">{item.category} · {item.location?.city}</span>
                           <h3>{item.title}</h3>
                           <p>{item.description}</p>
-                          <small>By {item.owner?.name} · {date(item.createdAt)} · {money(item.pricePerDay)}/day · {money(item.deposit)} deposit</small>
+                          <small>By {item.owner?.name} · {date(item.createdAt)} · {money(item.pricePerDay)}/day · {money(item.deposit)} deposit{item.allowBuy && item.buyPrice ? ` · Buy ${money(item.buyPrice)}` : ''}</small>
                         </div>
                         <div className="admin-review-actions">
                           <button
@@ -281,6 +304,86 @@ export default function AdminPage({ setNotice }) {
                     ))}
                   </div>
                 ) : <EmptyQueue title="No identity checks waiting." text="New private submissions will appear here." />}
+              </>
+            )}
+
+            {tab === 'deliveries' && (
+              <>
+                <AdminHeading eyebrow="LOGISTICS & DISPATCH" title="Pickup & drop deliveries." text="View pickup/drop addresses and assign courier tracking updates." />
+                {data.deliveries.length ? (
+                  <div className="admin-review-list">
+                    {data.deliveries.map((booking) => {
+                      const draft = trackingDrafts[booking._id] || {
+                        trackingStatus: 'pending_dispatch',
+                        courierName: '',
+                        trackingCode: '',
+                        trackingNote: ''
+                      };
+                      const updateDraft = (key, value) => setTrackingDrafts((current) => ({
+                        ...current,
+                        [booking._id]: { ...draft, [key]: value }
+                      }));
+                      return (
+                        <article key={booking._id} className="case-card delivery-admin-card">
+                          <div className="case-card-top">
+                            <span className={`status-pill status-${booking.status}`}>{booking.status.replaceAll('_', ' ')}</span>
+                            <small>{booking.orderType === 'buy' ? 'Buy Now' : 'Rental'} · {date(booking.startAt)} – {date(booking.endAt)} · {money(booking.payment?.amount)}{booking.payment?.deliveryFee ? ` (incl. ${money(booking.payment.deliveryFee)} delivery)` : ''}</small>
+                          </div>
+                          <h3>{booking.listing?.title || 'Rental item'}</h3>
+                          <p>Renter: {booking.renter?.name} ({booking.renter?.email}) · Owner: {booking.owner?.name} ({booking.owner?.email})</p>
+                          <div className="delivery-route-box">
+                            <div><MapPin size={14} /> <strong>Pickup address:</strong> <span>{booking.fulfillment?.pickupAddress || 'Not specified'}</span></div>
+                            <div><Truck size={14} /> <strong>Drop address:</strong> <span>{booking.fulfillment?.dropAddress || 'Not specified'}</span></div>
+                          </div>
+                          <div className="delivery-tracking-form">
+                            <label className="field-label">
+                              Tracking status
+                              <select value={draft.trackingStatus} onChange={(event) => updateDraft('trackingStatus', event.target.value)}>
+                                {trackingStatuses.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
+                              </select>
+                            </label>
+                            <label className="field-label">
+                              Courier / Rider
+                              <input
+                                value={draft.courierName}
+                                onChange={(event) => updateDraft('courierName', event.target.value)}
+                                placeholder="e.g. Porter / Delhivery / RentX Rider"
+                                maxLength="120"
+                              />
+                            </label>
+                            <label className="field-label">
+                              Tracking ID
+                              <input
+                                value={draft.trackingCode}
+                                onChange={(event) => updateDraft('trackingCode', event.target.value)}
+                                placeholder="e.g. RX-AB12CD34"
+                                maxLength="80"
+                              />
+                            </label>
+                            <label className="field-label delivery-note-field">
+                              Tracking note / ETA
+                              <input
+                                value={draft.trackingNote}
+                                onChange={(event) => updateDraft('trackingNote', event.target.value)}
+                                placeholder="e.g. Rider assigned, arriving between 2 PM - 4 PM"
+                                maxLength="500"
+                              />
+                            </label>
+                          </div>
+                          <div className="admin-review-actions">
+                            <button
+                              disabled={working[booking._id]}
+                              className="button button-dark button-small"
+                              onClick={() => act(booking._id, () => adminApi.patch(`/admin/deliveries/${booking._id}`, draft), 'Delivery tracking updated and participants notified.')}
+                            >
+                              {working[booking._id] ? 'Saving…' : 'Update tracking'} <ArrowRight size={14} />
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                ) : <EmptyQueue title="No delivery bookings yet." text="Bookings requesting pickup & drop delivery will appear here." />}
               </>
             )}
 

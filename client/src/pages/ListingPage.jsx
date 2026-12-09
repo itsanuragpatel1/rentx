@@ -1,9 +1,9 @@
-import { ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronLeft, ChevronRight, MapPin, ShieldCheck, Star } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronLeft, ChevronRight, MapPin, ShieldCheck, ShoppingBag, Star, Truck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import api, { getErrorMessage } from '../api.js';
 import Loading from '../components/Loading.jsx';
-import { money } from '../format.js';
+import { DELIVERY_FEE_INR, money } from '../format.js';
 
 const tomorrow = () => {
   const date = new Date();
@@ -25,7 +25,10 @@ export default function ListingPage({ user, setNotice }) {
   const [identityStatus, setIdentityStatus] = useState(user ? 'checking' : null);
   const [startDate, setStartDate] = useState(tomorrow());
   const [endDate, setEndDate] = useState(nextDay(tomorrow()));
+  const [fulfillmentMode, setFulfillmentMode] = useState('self_pickup');
+  const [dropAddress, setDropAddress] = useState('');
   const [busy, setBusy] = useState(false);
+  const [buying, setBuying] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -49,6 +52,11 @@ export default function ListingPage({ user, setNotice }) {
   }, [user?._id]);
 
   const days = startDate && endDate ? Math.max(0, Math.ceil((new Date(`${endDate}T12:00:00`) - new Date(`${startDate}T12:00:00`)) / 86400000)) : 0;
+  const deliveryFee = fulfillmentMode === 'delivery' ? DELIVERY_FEE_INR : 0;
+  const rentSubtotal = listing ? listing.pricePerDay * (days || 1) : 0;
+  const rentTotal = listing ? rentSubtotal + deliveryFee + listing.deposit : 0;
+  const buyTotal = listing?.buyPrice ? listing.buyPrice + deliveryFee : 0;
+
   const book = async (event) => {
     event.preventDefault();
     if (!user) { navigate('/login'); return; }
@@ -57,7 +65,9 @@ export default function ListingPage({ user, setNotice }) {
       await api.post('/bookings', {
         listingId: listing._id,
         startAt: new Date(`${startDate}T10:00:00`).toISOString(),
-        endAt: new Date(`${endDate}T10:00:00`).toISOString()
+        endAt: new Date(`${endDate}T10:00:00`).toISOString(),
+        fulfillmentMode,
+        dropAddress: fulfillmentMode === 'delivery' ? dropAddress.trim() : ''
       });
       setNotice({ type: 'success', message: 'Request sent. The owner will confirm your dates.' });
       navigate('/dashboard');
@@ -68,6 +78,33 @@ export default function ListingPage({ user, setNotice }) {
       }
       setNotice({ type: 'error', message: getErrorMessage(error) });
     } finally { setBusy(false); }
+  };
+
+  const buyNow = async () => {
+    if (!user) { navigate('/login'); return; }
+    if (fulfillmentMode === 'delivery' && dropAddress.trim().length < 6) {
+      setNotice({ type: 'error', message: 'Enter your drop / delivery address above before buying.' });
+      return;
+    }
+    setBuying(true);
+    try {
+      const { data } = await api.post('/bookings/buy', {
+        listingId: listing._id,
+        fulfillmentMode,
+        dropAddress: fulfillmentMode === 'delivery' ? dropAddress.trim() : ''
+      });
+      setNotice({
+        type: 'success',
+        message: `Buy Now confirmed! Handoff code: ${data.pickupOtp}.`
+      });
+      navigate('/dashboard');
+    } catch (error) {
+      if (error.response?.status === 403 && error.response?.data?.error?.toLowerCase().includes('identity verification')) {
+        setIdentityStatus('not_submitted');
+        return;
+      }
+      setNotice({ type: 'error', message: getErrorMessage(error) });
+    } finally { setBuying(false); }
   };
 
   if (!listing) return <Loading label="Getting the details…" />;
@@ -107,10 +144,76 @@ export default function ListingPage({ user, setNotice }) {
             <label>Pick-up<input required type="date" min={tomorrow()} value={startDate} onChange={(event) => { setStartDate(event.target.value); if (endDate <= event.target.value) setEndDate(nextDay(event.target.value)); }} /></label>
             <label>Return<input required type="date" min={nextDay(startDate)} value={endDate} onChange={(event) => setEndDate(event.target.value)} /></label>
           </div>
-          <div className="booking-summary"><div><span>{money(listing.pricePerDay)} × {days || 1} day{days === 1 ? '' : 's'}</span><strong>{money(listing.pricePerDay * (days || 1))}</strong></div><div><span>Refundable deposit</span><strong>{money(listing.deposit)}</strong></div></div>
-          <div className="booking-total"><span>Due after owner approval</span><strong>{money(listing.pricePerDay * (days || 1) + listing.deposit)}</strong></div>
-          {user && identityStatus !== 'approved' ? <div className="booking-identity-gate"><ShieldCheck size={19} /><div><strong>{identityMessage?.[0] || 'Verify your identity to book'}</strong><p>{identityMessage?.[1] || 'Complete a private identity check before requesting a rental.'}</p><Link to="/dashboard#identity" className="button button-dark button-wide">{identityStatus === 'pending' ? 'View verification status' : 'Go to identity verification'} <ArrowUpRight size={16} /></Link></div></div> : <button disabled={busy || !days} className="button button-dark button-wide">{busy ? 'Sending request…' : user ? 'Request to book' : 'Sign in to request'} <ArrowUpRight size={17} /></button>}
+          <div className="fulfillment-picker">
+            <span className="fulfillment-label">How would you like to get this?</span>
+            <div className="fulfillment-options">
+              <button
+                type="button"
+                className={fulfillmentMode === 'self_pickup' ? 'fulfillment-option active' : 'fulfillment-option'}
+                onClick={() => setFulfillmentMode('self_pickup')}
+              >
+                <MapPin size={15} />
+                <div>
+                  <strong>Direct pickup</strong>
+                  <small>Free (₹0) · Collect from {listing.location?.city}</small>
+                </div>
+              </button>
+              <button
+                type="button"
+                className={fulfillmentMode === 'delivery' ? 'fulfillment-option active' : 'fulfillment-option'}
+                onClick={() => setFulfillmentMode('delivery')}
+              >
+                <Truck size={15} />
+                <div>
+                  <strong>Pickup & drop delivery</strong>
+                  <small>+{money(DELIVERY_FEE_INR)} · Doorstep delivery</small>
+                </div>
+              </button>
+            </div>
+            <div className="fulfillment-address-box">
+              <small><strong>Pickup location:</strong> {listing.location?.address}, {listing.location?.city}</small>
+              {fulfillmentMode === 'delivery' && (
+                <label className="field-label">
+                  Your drop / delivery address
+                  <input
+                    required
+                    minLength="6"
+                    maxLength="300"
+                    value={dropAddress}
+                    onChange={(event) => setDropAddress(event.target.value)}
+                    placeholder="Flat, building, street, landmark, city & PIN"
+                  />
+                </label>
+              )}
+            </div>
+          </div>
+          <div className="booking-summary">
+            <div><span>{money(listing.pricePerDay)} × {days || 1} day{days === 1 ? '' : 's'}</span><strong>{money(rentSubtotal)}</strong></div>
+            <div><span>{fulfillmentMode === 'delivery' ? 'Pickup & drop delivery' : 'Direct pickup'}</span><strong>{deliveryFee > 0 ? money(deliveryFee) : 'Free (₹0)'}</strong></div>
+            <div><span>Refundable deposit</span><strong>{money(listing.deposit)}</strong></div>
+          </div>
+          <div className="booking-total"><span>Due after owner approval</span><strong>{money(rentTotal)}</strong></div>
+          {user && identityStatus !== 'approved' ? <div className="booking-identity-gate"><ShieldCheck size={19} /><div><strong>{identityMessage?.[0] || 'Verify your identity to book'}</strong><p>{identityMessage?.[1] || 'Complete a private identity check before requesting a rental.'}</p><Link to="/dashboard#identity" className="button button-dark button-wide">{identityStatus === 'pending' ? 'View verification status' : 'Go to identity verification'} <ArrowUpRight size={16} /></Link></div></div> : <button disabled={busy || buying || !days} className="button button-dark button-wide">{busy ? 'Sending request…' : user ? `Rent · ${money(rentTotal)}` : 'Sign in to rent'} <ArrowUpRight size={17} /></button>}
         </form>
+        {listing.allowBuy && listing.buyPrice && (
+          <div className="buy-now-box">
+            <div className="buy-now-head">
+              <div>
+                <span className="eyebrow muted-eyebrow">OR BUY IT OUTRIGHT</span>
+                <strong>Final product price: {money(listing.buyPrice)}</strong>
+              </div>
+              <ShoppingBag size={18} />
+            </div>
+            <div className="buy-now-breakdown">
+              <small>Item {money(listing.buyPrice)} + {deliveryFee > 0 ? `${money(deliveryFee)} delivery` : 'Free direct pickup'}</small>
+            </div>
+            {(!user || identityStatus === 'approved') && (
+              <button type="button" disabled={buying || busy} onClick={buyNow} className="button button-primary button-wide">
+                {buying ? 'Confirming purchase…' : user ? `Buy Now · ${money(buyTotal)}` : `Sign in to Buy · ${money(buyTotal)}`} <ArrowUpRight size={17} />
+              </button>
+            )}
+          </div>
+        )}
         <p className="booking-caption">You won’t be charged until the owner approves. Payments here are simulated for this demo.</p>
         <div className="booking-perks"><span><Check size={14} /> No hidden fees</span><span><Check size={14} /> Verified handoffs</span><span><Check size={14} /> Deposit settlement protected</span></div>
       </aside>

@@ -19,6 +19,7 @@ export default function ListingCard({ listing }) {
         </div>
         <p className="listing-location"><MapPin size={14} /> {listing.location?.city}</p>
         <div className="listing-price"><strong>{money(listing.pricePerDay)}</strong><span> / day</span><span className="deposit-note">{money(listing.deposit)} deposit</span></div>
+        {listing.allowBuy && listing.buyPrice && <div className="listing-buy-tag">or Buy Now for <strong>{money(listing.buyPrice)}</strong></div>}
       </div>
     </Link>
   );

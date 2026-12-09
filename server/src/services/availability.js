@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { Listing } from '../models/Listing.js';
 import { Booking } from '../models/Booking.js';
 import { httpError } from '../middleware/errors.js';
-import { blockingBookingStatuses, calculateRentalDays } from './bookingRules.js';
+import { blockingBookingStatuses, calculateDeliveryFee, calculateRentalDays } from './bookingRules.js';
 
-export async function createBookingWithAvailability({ listing, renter, startAt, endAt }) {
+export async function createBookingWithAvailability({ listing, renter, startAt, endAt, fulfillmentMode = 'self_pickup', dropAddress = '' }) {
   const token = randomUUID();
   const lock = await Listing.findOneAndUpdate(
     {
@@ -20,20 +20,35 @@ export async function createBookingWithAvailability({ listing, renter, startAt, 
   try {
     const conflict = await Booking.exists({
       listing: listing._id,
+      orderType: { $ne: 'buy' },
       status: { $in: blockingBookingStatuses },
       startAt: { $lt: endAt },
       endAt: { $gt: startAt }
     });
     if (conflict) throw httpError(409, 'Those dates are no longer available.');
     const days = calculateRentalDays(startAt, endAt);
+    const deliveryFee = calculateDeliveryFee(fulfillmentMode);
+    const pickupAddress = [listing.location?.address, listing.location?.city].filter(Boolean).join(', ');
+    const isDelivery = fulfillmentMode === 'delivery';
     return await Booking.create({
       listing: listing._id,
       renter,
       owner: listing.owner,
+      orderType: 'rent',
       startAt,
       endAt,
+      fulfillment: {
+        mode: fulfillmentMode,
+        pickupAddress,
+        dropAddress: isDelivery ? dropAddress : '',
+        trackingStatus: isDelivery ? 'pending_dispatch' : 'not_required',
+        trackingCode: isDelivery ? `RX-${randomUUID().slice(0, 8).toUpperCase()}` : '',
+        trackingNote: isDelivery ? 'Awaiting dispatch assignment from operations desk.' : '',
+        updatedAt: new Date()
+      },
       payment: {
-        amount: days * listing.pricePerDay,
+        amount: days * listing.pricePerDay + deliveryFee,
+        deliveryFee,
         depositAmount: listing.deposit,
         status: 'unpaid',
         method: 'simulated'
