@@ -217,7 +217,11 @@ export function buildBookingEmail({ recipientName = '', title, message, href = '
 
   const bodyParts = [];
   if (extractedOtp) {
-    bodyParts.push(renderOtpCard(extractedOtp, meta.otpLabel || 'Handoff Verification OTP', 'Share this 6-digit code with the owner only at physical handoff.'));
+    bodyParts.push(renderOtpCard(
+      extractedOtp,
+      meta.otpLabel || 'Handoff Verification OTP',
+      meta.otpNote || 'Share this 6-digit code only at physical handoff.'
+    ));
   }
   if (details.length) {
     bodyParts.push(renderDetailsTable(details));

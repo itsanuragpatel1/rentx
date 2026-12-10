@@ -267,50 +267,36 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
 
   if (loading) return <Loading label="Loading your dashboard…" />;
 
-  const verified = kyc?.status === 'approved';
-  const pendingIncoming = bookings.filter((item) => item.status === 'requested' && String(item.owner?._id || item.owner) === user._id).length;
-  const needsAttentionCount = bookings.filter((item) => {
+  const bookingNeedsAction = (item) => {
     const isOwner = String(item.owner?._id || item.owner) === user._id;
     const hasPickupPhotos = (item.pickupEvidence?.urls?.length || 0) > 0;
     const hasReturnPhotos = (item.returnEvidence?.urls?.length || 0) > 0;
-    return (
-      (isOwner && (
+    if (isOwner) {
+      return (
         item.status === 'requested'
-        || (item.status === 'confirmed' && !hasPickupPhotos)
-        || (['active', 'overdue'].includes(item.status) && !hasReturnPhotos)
-      ))
-      || (!isOwner && (
-        item.status === 'approved'
-        || (item.status === 'confirmed' && hasPickupPhotos)
-        || (item.status === 'return_requested' && hasReturnPhotos)
+        || item.status === 'confirmed'
+        || item.status === 'return_requested'
         || item.status === 'overdue'
-      ))
+      );
+    }
+    return (
+      item.status === 'approved'
+      || (item.status === 'confirmed' && hasPickupPhotos)
+      || (item.status === 'return_requested' && hasReturnPhotos)
+      || item.status === 'overdue'
     );
-  }).length;
+  };
+
+  const verified = kyc?.status === 'approved';
+  const pendingIncoming = bookings.filter((item) => item.status === 'requested' && String(item.owner?._id || item.owner) === user._id).length;
+  const needsAttentionCount = bookings.filter(bookingNeedsAction).length;
   const activeCount = bookings.filter((item) => ['requested', 'approved', 'confirmed', 'active', 'return_requested', 'overdue'].includes(item.status)).length;
   const liveListingsCount = listings.filter((item) => item.status === 'approved').length;
 
   const filteredBookings = bookings.filter((booking) => {
     if (bookingFilter === 'rent') return booking.orderType !== 'buy';
     if (bookingFilter === 'buy') return booking.orderType === 'buy';
-    if (bookingFilter === 'action') {
-      const isOwner = String(booking.owner?._id || booking.owner) === user._id;
-      const hasPickupPhotos = (booking.pickupEvidence?.urls?.length || 0) > 0;
-      const hasReturnPhotos = (booking.returnEvidence?.urls?.length || 0) > 0;
-      return (
-        (isOwner && (
-          booking.status === 'requested'
-          || (booking.status === 'confirmed' && !hasPickupPhotos)
-          || (['active', 'overdue'].includes(booking.status) && !hasReturnPhotos)
-        ))
-        || (!isOwner && (
-          booking.status === 'approved'
-          || (booking.status === 'confirmed' && hasPickupPhotos)
-          || (booking.status === 'return_requested' && hasReturnPhotos)
-          || booking.status === 'overdue'
-        ))
-      );
-    }
+    if (bookingFilter === 'action') return bookingNeedsAction(booking);
     return true;
   });
 
@@ -660,7 +646,7 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
         totalAmount={paymentBookingTotal}
         confirmLabel={`Confirm & Pay ${money(paymentBookingTotal)}`}
         successTitle="Payment successful!"
-        successMessage="Your booking is confirmed. Once the owner uploads pickup photos, your handoff OTP will arrive via email and unlock in your Order Timeline."
+        successMessage="Your booking is confirmed. Once the owner uploads pickup photos, your 6-digit pickup OTP will arrive by email and appear in your Order Timeline."
         onConfirm={async () => {
           const { data } = await api.post(`/bookings/${paymentBooking._id}/pay`);
           invalidateDashboard();

@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
   KeyRound,
   Lock,
@@ -28,8 +29,8 @@ const humanStatus = (value = '') => {
 
 /**
  * Interactive real-time Order Timeline:
- * - Pickup: Owner uploads pickup photos -> Renter's email-OTP verification unlocks -> status becomes ACTIVE.
- * - Return: Owner uploads return photos (+ optional damage note) -> Renter's return OTP unlocks -> status becomes RETURNED.
+ * - Pickup: Owner uploads pickup photos -> Renter receives & sees OTP in UI -> Owner enters OTP to start rental (ACTIVE).
+ * - Return: Renter uploads return photos -> Owner inspects & sees OTP in UI -> Renter enters OTP to complete return (RETURNED).
  */
 export default function OrderTimelineModal({
   booking,
@@ -42,12 +43,24 @@ export default function OrderTimelineModal({
 }) {
   const [pickupOtpInput, setPickupOtpInput] = useState('');
   const [returnOtpInput, setReturnOtpInput] = useState('');
+  const [copiedOtp, setCopiedOtp] = useState('');
   const [inspectionOutcome, setInspectionOutcome] = useState('no_issue');
   const [damageNote, setDamageNote] = useState('');
   const [reviewRating, setReviewRating] = useState('5');
   const [reviewText, setReviewText] = useState('');
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const copyOtp = async (code, label) => {
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedOtp(label);
+      setTimeout(() => setCopiedOtp((current) => (current === label ? '' : current)), 2000);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts; the visible OTP badge stays selectable.
+    }
+  };
 
   useEffect(() => {
     if (booking) {
@@ -186,7 +199,7 @@ export default function OrderTimelineModal({
             </div>
           </li>
 
-          {/* Step 4: Pickup Verification (Owner uploads photo -> Renter verifies emailed OTP) */}
+          {/* Step 4: Pickup Verification (Owner uploads photo -> Renter sees OTP -> Owner verifies OTP) */}
           <li className={`timeline-step ${stepDone.pickup ? 'done' : status === 'confirmed' ? 'current' : ''}`}>
             <span className="timeline-marker">{stepDone.pickup ? <Check size={14} /> : <Camera size={14} />}</span>
             <div className="timeline-step-body">
@@ -194,7 +207,7 @@ export default function OrderTimelineModal({
               <p>
                 {stepDone.pickup
                   ? 'Pickup verification completed.'
-                  : 'Owner uploads product photos before handover. Once uploaded, the renter verifies using the OTP sent to their email.'}
+                  : 'Owner uploads product photos before handover. The pickup OTP appears in the renter’s Order Timeline and email, and the owner enters it here to start the rental.'}
               </p>
 
               {pickupPhotos.length > 0 && (
@@ -225,54 +238,95 @@ export default function OrderTimelineModal({
                           }}
                         />
                       </label>
-                      {pickupPhotos.length === 0 ? (
-                        <small className="role-step-hint">Upload at least one photo of the product before handover to email the pickup OTP to the renter.</small>
-                      ) : (
-                        <small className="role-step-ready">
-                          <Check size={14} /> Pickup photos uploaded. The OTP has been emailed to the renter — waiting for renter verification.
-                        </small>
-                      )}
+
+                      <div className={`otp-verify-panel ${pickupOtpReady ? '' : 'locked'}`}>
+                        {!pickupOtpReady ? (
+                          <div className="otp-locked-note">
+                            <Lock size={15} />
+                            <span>Upload at least one pickup photo before handover to send the pickup OTP to the {isBuy ? 'buyer' : 'renter'} and unlock verification below.</span>
+                          </div>
+                        ) : (
+                          <div className="otp-ready-note">
+                            <KeyRound size={15} />
+                            <span>Pickup photos uploaded. Ask the {isBuy ? 'buyer' : 'renter'} for the 6-digit Pickup OTP shown in their Order Timeline or email and enter it below.</span>
+                          </div>
+                        )}
+                        <div className="code-action">
+                          <input
+                            inputMode="numeric"
+                            maxLength="6"
+                            disabled={!pickupOtpReady || busy}
+                            placeholder={pickupOtpReady ? 'Enter 6-digit Pickup OTP' : 'Upload pickup photo first…'}
+                            value={pickupOtpInput}
+                            onChange={(event) => setPickupOtpInput(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                          />
+                          <button
+                            type="button"
+                            className="button button-dark button-small"
+                            disabled={!pickupOtpReady || busy || pickupOtpInput.length !== 6}
+                            onClick={() => exec(() => api.post(`/bookings/${booking._id}/pickup`, { otp: pickupOtpInput }), isBuy ? 'Handoff verified.' : 'Pickup verified — rental is now ACTIVE.')}
+                          >
+                            Verify pickup
+                          </button>
+                        </div>
+                        {pickupOtpReady && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className="text-button"
+                            onClick={() => exec(() => api.post(`/bookings/${booking._id}/pickup-code`), 'A fresh pickup OTP was sent to the renter’s email and Order Timeline.')}
+                          >
+                            Need a fresh code? Resend pickup OTP to {isBuy ? 'buyer' : 'renter'}
+                          </button>
+                        )}
+                      </div>
                     </>
                   ) : (
                     <div className={`otp-verify-panel ${pickupOtpReady ? '' : 'locked'}`}>
                       {!pickupOtpReady ? (
                         <div className="otp-locked-note">
                           <Lock size={15} />
-                          <span>Waiting for the owner to upload pickup photos before handover. Your OTP box will unlock automatically.</span>
+                          <span>Waiting for the owner to upload pickup photos before handover. Your 6-digit Pickup OTP will appear here automatically.</span>
                         </div>
                       ) : (
-                        <div className="otp-ready-note">
-                          <KeyRound size={15} />
-                          <span>Owner uploaded pickup photos. Check your email for the 6-digit OTP and inspect the item before confirming.</span>
-                        </div>
-                      )}
-                      <div className="code-action">
-                        <input
-                          inputMode="numeric"
-                          maxLength="6"
-                          disabled={!pickupOtpReady || busy}
-                          placeholder={pickupOtpReady ? 'Enter emailed 6-digit OTP' : 'Waiting for photos…'}
-                          value={pickupOtpInput}
-                          onChange={(event) => setPickupOtpInput(event.target.value)}
-                        />
-                        <button
-                          type="button"
-                          className="button button-dark button-small"
-                          disabled={!pickupOtpReady || busy || pickupOtpInput.length !== 6}
-                          onClick={() => exec(() => api.post(`/bookings/${booking._id}/pickup`, { otp: pickupOtpInput }), isBuy ? 'Handoff verified.' : 'Pickup verified — rental is now ACTIVE.')}
-                        >
-                          Verify pickup
-                        </button>
-                      </div>
-                      {pickupOtpReady && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          className="text-button"
-                          onClick={() => exec(() => api.post(`/bookings/${booking._id}/pickup-code`), 'A fresh pickup OTP was sent to your email.')}
-                        >
-                          Didn’t receive the email? Resend pickup OTP
-                        </button>
+                        <>
+                          {booking.pickupOtp ? (
+                            <div className="otp-display-card">
+                              <div>
+                                <span className="otp-display-label">Your Pickup Verification OTP</span>
+                                <strong className="otp-code-digits">{booking.pickupOtp}</strong>
+                              </div>
+                              <button
+                                type="button"
+                                className="button button-quiet button-small"
+                                onClick={() => copyOtp(booking.pickupOtp, 'Pickup')}
+                              >
+                                <Copy size={14} /> {copiedOtp === 'Pickup' ? 'Copied' : 'Copy OTP'}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className="button button-primary button-small"
+                              onClick={() => exec(() => api.post(`/bookings/${booking._id}/pickup-code`), 'Pickup OTP generated and sent to your email.')}
+                            >
+                              <KeyRound size={14} /> Show &amp; email my Pickup OTP
+                            </button>
+                          )}
+                          <div className="otp-ready-note">
+                            <KeyRound size={15} />
+                            <span>Inspect the item first, then share this 6-digit OTP with the owner to confirm handover. It was also sent to your email.</span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className="text-button"
+                            onClick={() => exec(() => api.post(`/bookings/${booking._id}/pickup-code`), 'A fresh pickup OTP was sent to your email and shown here.')}
+                          >
+                            Didn’t receive the email? Resend pickup OTP
+                          </button>
+                        </>
                       )}
                     </div>
                   )}
@@ -281,7 +335,7 @@ export default function OrderTimelineModal({
             </div>
           </li>
 
-          {/* Step 5: Return Verification (Rentals only: Owner uploads return photos -> Renter verifies emailed OTP) */}
+          {/* Step 5: Return Verification (Rentals only: Renter uploads return photos -> Owner sees OTP -> Renter verifies OTP) */}
           {!isBuy && (
             <li className={`timeline-step ${stepDone.returned ? 'done' : ['active', 'overdue', 'return_requested'].includes(status) ? 'current' : ''}`}>
               <span className="timeline-marker">{stepDone.returned ? <Check size={14} /> : <ShieldCheck size={14} />}</span>
@@ -292,7 +346,7 @@ export default function OrderTimelineModal({
                     ? booking.returnInspection?.outcome === 'damage_reported'
                       ? `Damage complaint raised: ${booking.returnInspection.note}`
                       : 'Return verification completed with no issues. Deposit settled.'
-                    : 'Owner uploads return photos after receiving the item back. Once uploaded, the renter verifies return with the OTP sent to their email.'}
+                    : 'Renter uploads return photos when handing the item back. The return OTP appears in the owner’s Order Timeline and email, and the renter enters it here to complete return.'}
                 </p>
 
                 {returnPhotos.length > 0 && (
@@ -310,19 +364,53 @@ export default function OrderTimelineModal({
                   <div className="timeline-step-panel">
                     {isOwner ? (
                       <>
-                        <label className="button button-dark button-small">
-                          <Camera size={15} /> {returnPhotos.length ? 'Add another return photo' : 'Upload return photos (after receiving item)'}
-                          <input
-                            hidden
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp"
-                            onChange={(event) => {
-                              const file = event.target.files[0];
-                              if (file) uploadEvidence(booking._id, 'return', file);
-                              event.target.value = '';
-                            }}
-                          />
-                        </label>
+                        <div className={`otp-verify-panel ${returnOtpReady ? '' : 'locked'}`}>
+                          {!returnOtpReady ? (
+                            <div className="otp-locked-note">
+                              <Lock size={15} />
+                              <span>Waiting for the renter to upload return photos before handing the item back. Your 6-digit Return OTP will appear here automatically.</span>
+                            </div>
+                          ) : (
+                            <>
+                              {booking.returnOtp ? (
+                                <div className="otp-display-card">
+                                  <div>
+                                    <span className="otp-display-label">Your Return Verification OTP</span>
+                                    <strong className="otp-code-digits">{booking.returnOtp}</strong>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className="button button-quiet button-small"
+                                    onClick={() => copyOtp(booking.returnOtp, 'Return')}
+                                  >
+                                    <Copy size={14} /> {copiedOtp === 'Return' ? 'Copied' : 'Copy OTP'}
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  className="button button-primary button-small"
+                                  onClick={() => exec(() => api.post(`/bookings/${booking._id}/return-request`), 'Return OTP generated and sent to your email.')}
+                                >
+                                  <KeyRound size={14} /> Show &amp; email my Return OTP
+                                </button>
+                              )}
+                              <div className="otp-ready-note">
+                                <KeyRound size={15} />
+                                <span>Inspect the returned item below, then share this 6-digit OTP with the renter so they can verify the return. It was also sent to your email.</span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                className="text-button"
+                                onClick={() => exec(() => api.post(`/bookings/${booking._id}/return-request`), 'A fresh return OTP was sent to your email and shown here.')}
+                              >
+                                Didn’t receive the email? Resend return OTP
+                              </button>
+                            </>
+                          )}
+                        </div>
 
                         <div className="inspection-box">
                           <span className="inspection-title">Return condition inspection (defaults to No issue)</span>
@@ -380,59 +468,67 @@ export default function OrderTimelineModal({
                             Save inspection status
                           </button>
                         </div>
-
-                        {returnPhotos.length === 0 ? (
-                          <small className="role-step-hint">Upload return photos once you receive the item back to email the return OTP to the renter.</small>
-                        ) : (
-                          <small className="role-step-ready">
-                            <Check size={14} /> Return photos uploaded. Return OTP emailed to the renter — waiting for renter verification.
-                          </small>
-                        )}
                       </>
                     ) : (
-                      <div className={`otp-verify-panel ${returnOtpReady ? '' : 'locked'}`}>
-                        {!returnOtpReady ? (
-                          <div className="otp-locked-note">
-                            <Lock size={15} />
-                            <span>Waiting for the owner to upload return photos after receiving the product back.</span>
-                          </div>
-                        ) : (
-                          <div className="otp-ready-note">
-                            <KeyRound size={15} />
-                            <span>
-                              Owner uploaded return photos ({booking.returnInspection?.outcome === 'damage_reported' ? 'Damage reported' : 'No issue noted'}). Enter the return OTP sent to your email.
-                            </span>
-                          </div>
-                        )}
-                        <div className="code-action">
+                      <>
+                        <label className="button button-dark button-small">
+                          <Camera size={15} /> {returnPhotos.length ? 'Add another return photo' : 'Upload return photos (Step 1)'}
                           <input
-                            inputMode="numeric"
-                            maxLength="6"
-                            disabled={!returnOtpReady || busy}
-                            placeholder={returnOtpReady ? 'Enter emailed return OTP' : 'Waiting for return photos…'}
-                            value={returnOtpInput}
-                            onChange={(event) => setReturnOtpInput(event.target.value)}
+                            hidden
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={(event) => {
+                              const file = event.target.files[0];
+                              if (file) uploadEvidence(booking._id, 'return', file);
+                              event.target.value = '';
+                            }}
                           />
-                          <button
-                            type="button"
-                            className="button button-dark button-small"
-                            disabled={!returnOtpReady || busy || returnOtpInput.length !== 6}
-                            onClick={() => exec(() => api.post(`/bookings/${booking._id}/return`, { otp: returnOtpInput }), 'Return verified.')}
-                          >
-                            Verify return
-                          </button>
+                        </label>
+
+                        <div className={`otp-verify-panel ${returnOtpReady ? '' : 'locked'}`}>
+                          {!returnOtpReady ? (
+                            <div className="otp-locked-note">
+                              <Lock size={15} />
+                              <span>Upload return condition photos of the product first to send the Return OTP to the owner and unlock verification below.</span>
+                            </div>
+                          ) : (
+                            <div className="otp-ready-note">
+                              <KeyRound size={15} />
+                              <span>
+                                Return photos uploaded ({booking.returnInspection?.outcome === 'damage_reported' ? 'Damage reported by owner' : 'No issue noted'}). Ask the owner for the 6-digit Return OTP shown in their Order Timeline or email.
+                              </span>
+                            </div>
+                          )}
+                          <div className="code-action">
+                            <input
+                              inputMode="numeric"
+                              maxLength="6"
+                              disabled={!returnOtpReady || busy}
+                              placeholder={returnOtpReady ? 'Enter 6-digit Return OTP' : 'Upload return photo first…'}
+                              value={returnOtpInput}
+                              onChange={(event) => setReturnOtpInput(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                            />
+                            <button
+                              type="button"
+                              className="button button-dark button-small"
+                              disabled={!returnOtpReady || busy || returnOtpInput.length !== 6}
+                              onClick={() => exec(() => api.post(`/bookings/${booking._id}/return`, { otp: returnOtpInput }), 'Return verified.')}
+                            >
+                              Verify return
+                            </button>
+                          </div>
+                          {returnOtpReady && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className="text-button"
+                              onClick={() => exec(() => api.post(`/bookings/${booking._id}/return-request`), 'A fresh return OTP was sent to the owner’s email and Order Timeline.')}
+                            >
+                              Need a fresh code? Resend return OTP to owner
+                            </button>
+                          )}
                         </div>
-                        {returnOtpReady && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            className="text-button"
-                            onClick={() => exec(() => api.post(`/bookings/${booking._id}/return-request`), 'A fresh return OTP was sent to your email.')}
-                          >
-                            Didn’t receive the email? Resend return OTP
-                          </button>
-                        )}
-                      </div>
+                      </>
                     )}
                   </div>
                 )}

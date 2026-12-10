@@ -29,7 +29,9 @@ const bookingSchema = new mongoose.Schema({
     reference: String
   },
   pickupOtpHash: { type: String, select: false },
+  pickupOtpCode: { type: String, select: false },
   returnOtpHash: { type: String, select: false },
+  returnOtpCode: { type: String, select: false },
   otpExpiresAt: { type: Date, select: false },
   pickupEvidence: { type: evidenceSchema, default: () => ({}) },
   returnEvidence: { type: evidenceSchema, default: () => ({}) },
@@ -72,7 +74,9 @@ bookingSchema.index({ listing: 1, startAt: 1, endAt: 1, status: 1 });
 bookingSchema.set('toJSON', {
   transform(_doc, ret) {
     delete ret.pickupOtpHash;
+    delete ret.pickupOtpCode;
     delete ret.returnOtpHash;
+    delete ret.returnOtpCode;
     delete ret.otpExpiresAt;
     return ret;
   }

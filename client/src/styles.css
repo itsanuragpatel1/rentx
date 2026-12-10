@@ -950,6 +950,10 @@ h1 em, h2 em { font-family: var(--serif); font-style: italic; font-weight: 400; 
 .otp-locked-note svg { flex: 0 0 auto; margin-top: 2px; color: #7a8275; }
 .otp-ready-note { color: #334b10; font-weight: 600; }
 .otp-ready-note svg { flex: 0 0 auto; margin-top: 2px; color: #4d6c1c; }
+.otp-display-card { padding: 12px 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid #c5d99e; border-radius: 10px; background: white; }
+.otp-display-card > div { display: grid; gap: 3px; }
+.otp-display-label { color: #545c50; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.otp-code-digits { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 26px; font-weight: 800; letter-spacing: .18em; color: var(--ink); line-height: 1.1; font-variant-numeric: tabular-nums; }
 @media (max-width: 650px) {
   .booking-mode-grid, .inspection-options { grid-template-columns: 1fr; }
   .timeline-modal, .payment-modal { padding: 20px 16px; }
