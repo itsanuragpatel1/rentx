@@ -33,6 +33,11 @@ const bookingSchema = new mongoose.Schema({
   otpExpiresAt: { type: Date, select: false },
   pickupEvidence: { type: evidenceSchema, default: () => ({}) },
   returnEvidence: { type: evidenceSchema, default: () => ({}) },
+  returnInspection: {
+    outcome: { type: String, enum: ['no_issue', 'damage_reported'], default: 'no_issue' },
+    note: { type: String, trim: true, maxlength: 1000 },
+    checkedAt: Date
+  },
   actualReturnedAt: Date,
   fulfillment: {
     mode: { type: String, enum: ['self_pickup', 'delivery'], default: 'self_pickup' },

@@ -1,39 +1,55 @@
 import {
-  AlertTriangle,
   ArrowDownToLine,
   ArrowRight,
   ArrowUpRight,
   BadgeCheck,
   Bell,
   CalendarDays,
-  Camera,
   Check,
   ChevronRight,
   CircleHelp,
+  Clock,
   HeartHandshake,
   ImagePlus,
   LifeBuoy,
   ListPlus,
   LockKeyhole,
   MapPin,
+  Pencil,
   Plus,
   ShieldCheck,
   Sparkles,
   Truck,
   Upload,
   WalletCards,
-  X
+  X,
+  Zap
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import api, { getErrorMessage } from '../api.js';
 import Loading from '../components/Loading.jsx';
+import OrderTimelineModal from '../components/OrderTimelineModal.jsx';
+import PaymentDialog from '../components/PaymentDialog.jsx';
 import { money } from '../format.js';
 
 const date = (value) => new Date(value).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' });
 const humanStatus = (value) => {
   const text = (value || '').replaceAll('_', ' ');
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+};
+
+const emptyListingForm = {
+  title: '',
+  description: '',
+  category: 'outdoor',
+  pricePerDay: '',
+  deposit: '',
+  allowBuy: false,
+  buyPrice: '',
+  bookingMode: 'approval',
+  city: '',
+  address: ''
 };
 
 export default function DashboardPage({ user, notifications = [], onRefreshNotifications, setNotice }) {
@@ -50,25 +66,16 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
     return 'overview';
   });
   const [showCreateForm, setShowCreateForm] = useState(() => location.hash === '#list');
+  const [editingListingId, setEditingListingId] = useState(null);
   const [bookingFilter, setBookingFilter] = useState('all');
+  const [selectedBookingId, setSelectedBookingId] = useState(null);
+  const [paymentBooking, setPaymentBooking] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [codes, setCodes] = useState({});
-  const [listingForm, setListingForm] = useState({
-    title: '',
-    description: '',
-    category: 'outdoor',
-    pricePerDay: '',
-    deposit: '',
-    allowBuy: false,
-    buyPrice: '',
-    city: '',
-    address: ''
-  });
+  const [listingForm, setListingForm] = useState(emptyListingForm);
   const [listingFiles, setListingFiles] = useState([]);
   const [kycFile, setKycFile] = useState(null);
   const [supportForm, setSupportForm] = useState({ subject: '', message: '' });
-  const [reviews, setReviews] = useState({});
 
   const load = useCallback(async () => {
     try {
@@ -89,6 +96,8 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
   useEffect(() => {
     if (location.hash === '#list') {
       setActiveTab('listings');
+      setEditingListingId(null);
+      setListingForm(emptyListingForm);
       setShowCreateForm(true);
       window.requestAnimationFrame(() => {
         document.getElementById('create-listing')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -102,8 +111,33 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
 
   const openCreateListing = () => {
     setActiveTab('listings');
+    setEditingListingId(null);
+    setListingForm(emptyListingForm);
+    setListingFiles([]);
     setShowCreateForm(true);
     navigate('/dashboard#list', { replace: true });
+    window.requestAnimationFrame(() => {
+      document.getElementById('create-listing')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  const startEditListing = (listing) => {
+    setActiveTab('listings');
+    setEditingListingId(listing._id);
+    setListingForm({
+      title: listing.title || '',
+      description: listing.description || '',
+      category: listing.category || 'outdoor',
+      pricePerDay: String(listing.pricePerDay ?? ''),
+      deposit: String(listing.deposit ?? ''),
+      allowBuy: Boolean(listing.allowBuy),
+      buyPrice: listing.buyPrice ? String(listing.buyPrice) : '',
+      bookingMode: listing.bookingMode || 'approval',
+      city: listing.location?.city || '',
+      address: listing.location?.address || ''
+    });
+    setListingFiles([]);
+    setShowCreateForm(true);
     window.requestAnimationFrame(() => {
       document.getElementById('create-listing')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
@@ -113,9 +147,9 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
     try {
       const response = await action();
       if (response?.data?.pickupOtp) {
-        setNotice({ type: 'success', message: `Payment simulated. Your pickup code is ${response.data.pickupOtp} — show it to the owner.` });
+        setNotice({ type: 'success', message: `Pickup code ready: ${response.data.pickupOtp}` });
       } else if (response?.data?.returnOtp) {
-        setNotice({ type: 'success', message: `Return code: ${response.data.returnOtp}. Show it to the owner at handoff.` });
+        setNotice({ type: 'success', message: `Return code: ${response.data.returnOtp}. Share it with the owner at handoff.` });
       } else {
         setNotice({ type: 'success', message: successMessage });
       }
@@ -132,32 +166,52 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
     return api.post(endpoint, body, { headers: { 'Content-Type': 'multipart/form-data' } });
   };
 
-  const createListing = async (event) => {
+  const saveListing = async (event) => {
     event.preventDefault();
     setSaving(true);
     try {
-      const images = await Promise.all(listingFiles.slice(0, 8).map(async (file) => (await uploadOne(file, '/uploads/listing', 'image')).data));
-      await api.post('/listings', {
+      const uploadedImages = await Promise.all(listingFiles.slice(0, 8).map(async (file) => (await uploadOne(file, '/uploads/listing', 'image')).data));
+      const payload = {
         ...listingForm,
         pricePerDay: Number(listingForm.pricePerDay),
         deposit: Number(listingForm.deposit),
         allowBuy: Boolean(listingForm.allowBuy),
         buyPrice: listingForm.allowBuy ? Number(listingForm.buyPrice) : undefined,
-        images
-      });
-      setNotice({ type: 'success', message: 'Listing submitted for admin review.' });
-      setListingForm({
-        title: '',
-        description: '',
-        category: 'outdoor',
-        pricePerDay: '',
-        deposit: '',
-        allowBuy: false,
-        buyPrice: '',
-        city: '',
-        address: ''
-      });
+        bookingMode: listingForm.bookingMode
+      };
+      if (uploadedImages.length > 0 || !editingListingId) {
+        payload.images = uploadedImages;
+      }
+
+      if (editingListingId) {
+        const existing = listings.find((item) => item._id === editingListingId);
+        const onlySettingsChanged = existing
+          && existing.title === payload.title
+          && existing.description === payload.description
+          && existing.category === payload.category
+          && Number(existing.pricePerDay) === payload.pricePerDay
+          && Number(existing.deposit) === payload.deposit
+          && existing.location?.city === payload.city
+          && existing.location?.address === payload.address
+          && uploadedImages.length === 0;
+        const patchBody = onlySettingsChanged
+          ? { bookingMode: payload.bookingMode, allowBuy: payload.allowBuy, buyPrice: payload.buyPrice }
+          : payload;
+        const { data } = await api.patch(`/listings/${editingListingId}`, patchBody);
+        setNotice({
+          type: 'success',
+          message: data.listing?.status === 'approved'
+            ? 'Listing booking & pricing settings updated.'
+            : 'Listing updated and sent for admin review.'
+        });
+      } else {
+        await api.post('/listings', payload);
+        setNotice({ type: 'success', message: 'Listing submitted for admin review.' });
+      }
+
+      setListingForm(emptyListingForm);
       setListingFiles([]);
+      setEditingListingId(null);
       setShowCreateForm(false);
       setActiveTab('listings');
       await load();
@@ -217,7 +271,7 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
     const isOwner = String(item.owner?._id || item.owner) === user._id;
     return (
       (isOwner && ['requested', 'confirmed', 'return_requested'].includes(item.status))
-      || (!isOwner && ['approved', 'overdue'].includes(item.status))
+      || (!isOwner && ['approved', 'confirmed', 'overdue'].includes(item.status))
     );
   }).length;
   const activeCount = bookings.filter((item) => ['requested', 'approved', 'confirmed', 'active', 'return_requested', 'overdue'].includes(item.status)).length;
@@ -230,18 +284,23 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
       const isOwner = String(booking.owner?._id || booking.owner) === user._id;
       return (
         (isOwner && ['requested', 'confirmed', 'return_requested'].includes(booking.status))
-        || (!isOwner && ['approved', 'overdue'].includes(booking.status))
+        || (!isOwner && ['approved', 'confirmed', 'overdue'].includes(booking.status))
       );
     }
     return true;
   });
 
+  const selectedBooking = bookings.find((b) => b._id === selectedBookingId) || null;
   const navItems = [
     ['overview', 'Overview', <Sparkles size={16} />],
     ['bookings', 'Rentals & orders', <CalendarDays size={16} />],
     ['listings', 'My listings', <ListPlus size={16} />],
     ['account', 'Identity & safety', <ShieldCheck size={16} />]
   ];
+
+  const paymentBookingTotal = paymentBooking
+    ? (paymentBooking.payment?.amount || 0) + (paymentBooking.payment?.depositAmount || 0)
+    : 0;
 
   return (
     <main className="dashboard-page">
@@ -317,7 +376,7 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
           <div className="sidebar-protection">
             <div><LockKeyhole size={16} /></div>
             <strong>Protected handoffs</strong>
-            <p>OTP verification codes, condition photos, and deposit tracking keep every booking fair.</p>
+            <p>Condition photos, OTP verification codes, and return inspections keep every booking fair.</p>
             <button type="button" className="text-link" onClick={() => setActiveTab('account')}>
               Check verification <ArrowRight size={13} />
             </button>
@@ -337,6 +396,8 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
               onMarkAllRead={markAllNotificationsRead}
               setActiveTab={setActiveTab}
               onOpenCreate={openCreateListing}
+              onSelectBooking={(booking) => setSelectedBookingId(booking._id)}
+              onOpenPayment={(booking) => setPaymentBooking(booking)}
             />
           )}
 
@@ -344,7 +405,7 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
             <section>
               <SectionHeading
                 title="Rentals & orders"
-                text="Track approvals, simulated payments, handoff OTPs, and pickup or delivery status."
+                text="Click any order to open its step-by-step timeline, upload handoff photos, unlock OTPs, or complete payment."
               />
               <div className="booking-filter-bar" role="tablist" aria-label="Filter bookings">
                 {[
@@ -373,13 +434,10 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
                       key={booking._id}
                       booking={booking}
                       user={user}
-                      codes={codes}
-                      setCodes={setCodes}
                       runAction={runAction}
-                      uploadEvidence={uploadEvidence}
                       downloadReport={downloadReport}
-                      reviews={reviews}
-                      setReviews={setReviews}
+                      onOpenTimeline={() => setSelectedBookingId(booking._id)}
+                      onOpenPayment={() => setPaymentBooking(booking)}
                     />
                   ))
                 ) : (
@@ -404,14 +462,24 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
             <section>
               <SectionHeading
                 title="My listings"
-                text="Publish items to rent out or sell directly with Buy Now."
+                text="Choose Instant Booking or Owner Approval, set Rent and optional Buy Now pricing, or edit existing listings."
                 action={(
                   <button
                     type="button"
                     className={showCreateForm ? 'button button-quiet button-small' : 'button button-dark button-small'}
-                    onClick={() => setShowCreateForm((open) => !open)}
+                    onClick={() => {
+                      if (showCreateForm) {
+                        setShowCreateForm(false);
+                        setEditingListingId(null);
+                        setListingForm(emptyListingForm);
+                      } else {
+                        setEditingListingId(null);
+                        setListingForm(emptyListingForm);
+                        setShowCreateForm(true);
+                      }
+                    }}
                   >
-                    {showCreateForm ? <><X size={15} /> Hide form</> : <><Plus size={15} /> Create listing</>}
+                    {showCreateForm ? <><X size={15} /> Close form</> : <><Plus size={15} /> Create listing</>}
                   </button>
                 )}
               />
@@ -423,7 +491,13 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
                   files={listingFiles}
                   setFiles={setListingFiles}
                   verified={verified}
-                  onSubmit={createListing}
+                  editing={Boolean(editingListingId)}
+                  onCancelEdit={() => {
+                    setEditingListingId(null);
+                    setListingForm(emptyListingForm);
+                    setShowCreateForm(false);
+                  }}
+                  onSubmit={saveListing}
                   saving={saving}
                   onGoVerify={() => setActiveTab('account')}
                 />
@@ -438,7 +512,12 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
                         <span className={`status-pill status-${listing.status}`}>{humanStatus(listing.status)}</span>
                       </div>
                       <div className="owner-listing-body">
-                        <span className="owner-listing-category">{humanStatus(listing.category)} · {listing.location?.city}</span>
+                        <div className="owner-listing-meta-row">
+                          <span className="owner-listing-category">{humanStatus(listing.category)} · {listing.location?.city}</span>
+                          <span className={listing.bookingMode === 'instant' ? 'booking-mode-pill instant' : 'booking-mode-pill'}>
+                            {listing.bookingMode === 'instant' ? <><Zap size={11} /> Instant</> : <><Clock size={11} /> Approval</>}
+                          </span>
+                        </div>
                         <h3>{listing.title}</h3>
                         <div className="owner-listing-price">
                           <strong>{money(listing.pricePerDay)}</strong> / day
@@ -446,11 +525,16 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
                           {listing.allowBuy && listing.buyPrice ? <span> · Buy <strong>{money(listing.buyPrice)}</strong></span> : null}
                         </div>
                         {listing.reviewNote && <p className="review-note">Admin note: {listing.reviewNote}</p>}
-                        {listing.status === 'approved' && (
-                          <Link to={`/listings/${listing._id}`} className="text-link owner-listing-link">
-                            View public listing <ArrowUpRight size={14} />
-                          </Link>
-                        )}
+                        <div className="owner-listing-actions">
+                          <button type="button" className="button button-quiet button-small" onClick={() => startEditListing(listing)}>
+                            <Pencil size={13} /> Edit
+                          </button>
+                          {listing.status === 'approved' && (
+                            <Link to={`/listings/${listing._id}`} className="text-link owner-listing-link">
+                              View public listing <ArrowUpRight size={14} />
+                            </Link>
+                          )}
+                        </div>
                       </div>
                     </article>
                   ))
@@ -518,6 +602,49 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
           )}
         </section>
       </div>
+
+      {/* Interactive Order Timeline Drawer/Modal */}
+      <OrderTimelineModal
+        booking={selectedBooking}
+        user={user}
+        onClose={() => setSelectedBookingId(null)}
+        runAction={runAction}
+        uploadEvidence={uploadEvidence}
+        downloadReport={downloadReport}
+        onOpenPayment={(booking) => setPaymentBooking(booking)}
+      />
+
+      {/* Payment Summary & Processing Dialog for Approved Rentals */}
+      <PaymentDialog
+        open={Boolean(paymentBooking)}
+        title="Complete rental payment"
+        subtitle={paymentBooking?.listing?.title}
+        lines={paymentBooking ? [
+          { label: 'Rental charges', amount: (paymentBooking.payment?.amount || 0) - (paymentBooking.payment?.deliveryFee || 0) },
+          {
+            label: paymentBooking.fulfillment?.mode === 'delivery' ? 'Pickup & drop delivery' : 'Direct pickup',
+            amount: paymentBooking.payment?.deliveryFee || 0,
+            display: paymentBooking.payment?.deliveryFee ? money(paymentBooking.payment.deliveryFee) : 'Free (₹0)'
+          },
+          { label: 'Refundable security deposit', amount: paymentBooking.payment?.depositAmount || 0 }
+        ] : []}
+        totalAmount={paymentBookingTotal}
+        confirmLabel={`Confirm & Pay ${money(paymentBookingTotal)}`}
+        successTitle="Payment successful!"
+        successMessage="Your booking is confirmed. Upload a pickup condition photo in the Order Timeline to unlock your 6-digit handoff OTP."
+        onConfirm={async () => {
+          const { data } = await api.post(`/bookings/${paymentBooking._id}/pay`);
+          await load();
+          onRefreshNotifications?.();
+          return data;
+        }}
+        onClose={() => setPaymentBooking(null)}
+        onGoDashboard={() => {
+          const id = paymentBooking?._id;
+          setPaymentBooking(null);
+          if (id) setSelectedBookingId(id);
+        }}
+      />
     </main>
   );
 }
@@ -534,7 +661,7 @@ function SectionHeading({ title, text, action }) {
   );
 }
 
-function Overview({ bookings, listings, user, verified, kycStatus, needsAttentionCount, notifications, onMarkAllRead, setActiveTab, onOpenCreate }) {
+function Overview({ bookings, listings, user, verified, kycStatus, needsAttentionCount, notifications, onMarkAllRead, setActiveTab, onOpenCreate, onSelectBooking, onOpenPayment }) {
   const recent = bookings.slice(0, 3);
   const unreadCount = notifications.filter((item) => !item.readAt).length;
 
@@ -613,7 +740,7 @@ function Overview({ bookings, listings, user, verified, kycStatus, needsAttentio
       <div className="recent-header">
         <div>
           <h3>Recent activity</h3>
-          <p className="recent-sub">Your latest rental bookings and Buy Now orders</p>
+          <p className="recent-sub">Click any item to open its step-by-step order timeline</p>
         </div>
         <button type="button" className="text-link" onClick={() => setActiveTab('bookings')}>
           View all <ArrowRight size={15} />
@@ -627,13 +754,10 @@ function Overview({ bookings, listings, user, verified, kycStatus, needsAttentio
               key={booking._id}
               booking={booking}
               user={user}
-              codes={{}}
-              setCodes={() => {}}
               runAction={() => {}}
-              uploadEvidence={() => {}}
               downloadReport={() => {}}
-              reviews={{}}
-              setReviews={() => {}}
+              onOpenTimeline={() => onSelectBooking(booking)}
+              onOpenPayment={() => onOpenPayment(booking)}
               compact
             />
           ))}
@@ -661,7 +785,7 @@ function Overview({ bookings, listings, user, verified, kycStatus, needsAttentio
             <span className="next-icon"><Plus size={18} /></span>
             <span className="next-copy">
               <strong>List an item</strong>
-              <small>Set daily rent, deposit, and optional Buy Now price</small>
+              <small>Set daily rent, booking mode, and Buy Now price</small>
             </span>
             <ChevronRight size={18} />
           </button>
@@ -687,28 +811,11 @@ function Overview({ bookings, listings, user, verified, kycStatus, needsAttentio
   );
 }
 
-function BookingCard({ booking, user, codes, setCodes, runAction, uploadEvidence, downloadReport, reviews, setReviews, compact = false }) {
+function BookingCard({ booking, user, runAction, downloadReport, onOpenTimeline, onOpenPayment, compact = false }) {
   const owner = String(booking.owner?._id || booking.owner) === user._id;
   const status = booking.status;
   const [busy, setBusy] = useState(false);
-  const [reviewText, setReviewText] = useState('');
-  const setCode = (key, value) => setCodes((current) => ({ ...current, [`${booking._id}-${key}`]: value }));
   const doAction = async (action, message) => { setBusy(true); const success = await runAction(action, message); setBusy(false); return success; };
-  const inputCode = (key) => codes[`${booking._id}-${key}`] || '';
-  const uploadInput = (phase) => (
-    <label className="evidence-upload">
-      <Camera size={15} /> Add {phase} photo
-      <input
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        onChange={(event) => {
-          const file = event.target.files[0];
-          if (file) uploadEvidence(booking._id, phase, file);
-          event.target.value = '';
-        }}
-      />
-    </label>
-  );
 
   const image = booking.listing?.images?.[0]?.url || '/demo/item.svg';
   const isBuy = booking.orderType === 'buy';
@@ -717,7 +824,7 @@ function BookingCard({ booking, user, codes, setCodes, runAction, uploadEvidence
   const pickupLoc = booking.fulfillment?.pickupAddress || [booking.listing?.location?.address, booking.listing?.location?.city].filter(Boolean).join(', ');
 
   return (
-    <article className={`booking-row ${compact ? 'booking-row-compact' : ''}`}>
+    <article className={`booking-row clickable ${compact ? 'booking-row-compact' : ''}`} onClick={onOpenTimeline}>
       <div className="booking-row-main">
         <img className="booking-thumb" src={image} alt={booking.listing?.title || 'Item'} />
         <div className="booking-row-info">
@@ -748,7 +855,6 @@ function BookingCard({ booking, user, codes, setCodes, runAction, uploadEvidence
                   <strong>Tracking:</strong> {humanStatus(booking.fulfillment?.trackingStatus)}
                   {booking.fulfillment?.trackingCode ? ` · ${booking.fulfillment.trackingCode}` : ''}
                   {booking.fulfillment?.courierName ? ` (${booking.fulfillment.courierName})` : ''}
-                  {booking.fulfillment?.trackingNote ? ` — ${booking.fulfillment.trackingNote}` : ''}
                 </small>
               )}
             </div>
@@ -757,10 +863,14 @@ function BookingCard({ booking, user, codes, setCodes, runAction, uploadEvidence
       </div>
 
       {!compact && (
-        <div className="booking-actions">
+        <div className="booking-actions" onClick={(event) => event.stopPropagation()}>
+          <button type="button" className="button button-quiet button-small" onClick={onOpenTimeline}>
+            Order timeline &amp; handoff <ArrowRight size={14} />
+          </button>
+
           {owner && status === 'requested' && (
             <>
-              <button disabled={busy} className="button button-primary button-small" onClick={() => doAction(() => api.post(`/bookings/${booking._id}/decision`, { action: 'approve' }), 'Request approved. The renter can now pay to confirm.')}>
+              <button disabled={busy} className="button button-primary button-small" onClick={() => doAction(() => api.post(`/bookings/${booking._id}/decision`, { action: 'approve' }), 'Request approved. Renter can now complete payment.')}>
                 Approve
               </button>
               <button disabled={busy} className="button button-quiet button-small" onClick={() => doAction(() => api.post(`/bookings/${booking._id}/decision`, { action: 'decline' }), 'Request declined.')}>
@@ -768,94 +878,23 @@ function BookingCard({ booking, user, codes, setCodes, runAction, uploadEvidence
               </button>
             </>
           )}
+
           {!owner && status === 'approved' && (
-            <button disabled={busy} className="button button-dark button-small" onClick={() => doAction(() => api.post(`/bookings/${booking._id}/pay`), 'Simulated payment recorded.')}>
+            <button type="button" className="button button-dark button-small" onClick={onOpenPayment}>
               Pay &amp; confirm <ArrowRight size={14} />
             </button>
           )}
-          {!owner && status === 'confirmed' && (
-            <button disabled={busy} className="button button-quiet button-small" onClick={() => doAction(() => api.post(`/bookings/${booking._id}/pickup-code`), 'Pickup code refreshed.')}>
-              Resend pickup code <ArrowRight size={14} />
-            </button>
-          )}
-          {owner && status === 'confirmed' && (
-            <div className="code-action">
-              <input inputMode="numeric" maxLength="6" placeholder="6-digit code" value={inputCode('pickup')} onChange={(event) => setCode('pickup', event.target.value)} />
-              <button className="button button-dark button-small" disabled={busy || inputCode('pickup').length !== 6} onClick={() => doAction(() => api.post(`/bookings/${booking._id}/pickup`, { otp: inputCode('pickup') }), isBuy ? 'Handoff verified. Purchase completed.' : 'Pickup verified. Rental is active.')}>
-                {isBuy ? 'Verify handoff' : 'Verify pickup'}
-              </button>
-            </div>
-          )}
-          {!isBuy && !owner && ['active', 'overdue'].includes(status) && (
-            <button disabled={busy} className="button button-dark button-small" onClick={() => doAction(() => api.post(`/bookings/${booking._id}/return-request`), 'Return code generated.')}>
-              Request return <ArrowRight size={14} />
-            </button>
-          )}
-          {!isBuy && owner && status === 'return_requested' && (
-            <div className="code-action">
-              <input inputMode="numeric" maxLength="6" placeholder="Return code" value={inputCode('return')} onChange={(event) => setCode('return', event.target.value)} />
-              <button className="button button-dark button-small" disabled={busy || inputCode('return').length !== 6} onClick={() => doAction(() => api.post(`/bookings/${booking._id}/return`, { otp: inputCode('return') }), 'Return verified. Deposit released to renter.')}>
-                Verify return
-              </button>
-            </div>
-          )}
+
           {['requested', 'approved'].includes(status) && booking.payment?.status === 'unpaid' && (
             <button type="button" className="text-button dispute-button" onClick={() => doAction(() => api.post(`/bookings/${booking._id}/cancel`), 'Unpaid request cancelled.')}>
               Cancel request
             </button>
           )}
-          {['confirmed', 'active', 'return_requested', 'overdue'].includes(status) && (
-            <div className="evidence-actions">
-              {uploadInput('pickup')}
-              {!isBuy && ['return_requested', 'overdue'].includes(status) && uploadInput('return')}
-            </div>
-          )}
-          {(booking.pickupEvidence?.urls?.length > 0 || booking.returnEvidence?.urls?.length > 0) && (
-            <div className="evidence-gallery">
-              {[...(booking.pickupEvidence?.urls || []).map((url) => ({ url, phase: 'pickup' })), ...(booking.returnEvidence?.urls || []).map((url) => ({ url, phase: 'return' }))].map((evidence, index) => (
-                <a key={`${evidence.phase}-${index}`} href={evidence.url} target="_blank" rel="noreferrer">
-                  <img src={evidence.url} alt={`${evidence.phase} condition evidence`} />
-                  <span>{evidence.phase}</span>
-                </a>
-              ))}
-            </div>
-          )}
+
           {booking.recoveryCase?.openedAt && (
             <button type="button" className="text-link report-button" onClick={() => downloadReport(booking)}>
-              <ArrowDownToLine size={14} /> Incident report PDF
+              <ArrowDownToLine size={14} /> Incident PDF
             </button>
-          )}
-          {['active', 'return_requested', 'overdue', 'completed'].includes(status) && (
-            <button
-              type="button"
-              className="text-button dispute-button"
-              onClick={async () => {
-                const reason = window.prompt('Describe what happened (at least 20 characters):');
-                if (reason) await doAction(() => api.post(`/bookings/${booking._id}/disputes`, { reason }), 'Dispute opened for review.');
-              }}
-            >
-              Open dispute
-            </button>
-          )}
-          {!owner && status === 'completed' && !reviews[booking._id] && (
-            <form
-              className="review-inline"
-              onSubmit={async (event) => {
-                event.preventDefault();
-                const success = await doAction(() => api.post(`/bookings/${booking._id}/reviews`, { rating: Number(reviews[`${booking._id}-rating`] || 5), comment: reviewText }), 'Review posted.');
-                if (success) setReviews((value) => ({ ...value, [booking._id]: true }));
-              }}
-            >
-              <select aria-label="Rating" value={reviews[`${booking._id}-rating`] || 5} onChange={(event) => setReviews((value) => ({ ...value, [`${booking._id}-rating`]: event.target.value }))}>
-                <option value="5">★★★★★</option>
-                <option value="4">★★★★☆</option>
-                <option value="3">★★★☆☆</option>
-                <option value="2">★★☆☆☆</option>
-                <option value="1">★☆☆☆☆</option>
-              </select>
-              <input placeholder="Share feedback on this item and handoff" value={reviewText} onChange={(event) => setReviewText(event.target.value)} maxLength="1500" />
-              <button className="button button-quiet button-small">Post review</button>
-            </form>
           )}
         </div>
       )}
@@ -863,14 +902,18 @@ function BookingCard({ booking, user, codes, setCodes, runAction, uploadEvidence
   );
 }
 
-function ListingForm({ form, setForm, files, setFiles, verified, onSubmit, saving, onGoVerify }) {
+function ListingForm({ form, setForm, files, setFiles, verified, editing, onCancelEdit, onSubmit, saving, onGoVerify }) {
   const update = (key) => (event) => setForm((value) => ({ ...value, [key]: event.target.value }));
   return (
     <form id="create-listing" className="listing-create-form" onSubmit={onSubmit}>
       <div className="form-section-head">
         <div>
-          <h3>Create a new listing</h3>
-          <p className="form-section-sub">Set your rental rate, optional Buy Now price, and Indian pickup location.</p>
+          <h3>{editing ? 'Edit listing' : 'Create a new listing'}</h3>
+          <p className="form-section-sub">
+            {editing
+              ? 'Update booking mode or Buy Now settings right away. Editing text/pricing resubmits for review.'
+              : 'Set your rental rate, booking preference, optional Buy Now price, and pickup location.'}
+          </p>
         </div>
         <span className={`status-pill ${verified ? 'status-approved' : 'status-pending'}`}>
           {verified ? 'Verified to publish' : 'Verification required'}
@@ -912,6 +955,40 @@ function ListingForm({ form, setForm, files, setFiles, verified, onSubmit, savin
           <input type="number" min="0" step="1" value={form.deposit} onChange={update('deposit')} required placeholder="e.g. 2000" />
         </label>
 
+        <div className="booking-mode-picker form-full">
+          <span className="field-label-title">Booking mode</span>
+          <div className="booking-mode-grid">
+            <label className={form.bookingMode === 'approval' ? 'booking-mode-card active' : 'booking-mode-card'}>
+              <input
+                type="radio"
+                name="bookingMode"
+                value="approval"
+                checked={form.bookingMode === 'approval'}
+                onChange={update('bookingMode')}
+              />
+              <Clock size={16} />
+              <div>
+                <strong>Owner approval required</strong>
+                <small>Review requests first; renter pays after you approve.</small>
+              </div>
+            </label>
+            <label className={form.bookingMode === 'instant' ? 'booking-mode-card active' : 'booking-mode-card'}>
+              <input
+                type="radio"
+                name="bookingMode"
+                value="instant"
+                checked={form.bookingMode === 'instant'}
+                onChange={update('bookingMode')}
+              />
+              <Zap size={16} />
+              <div>
+                <strong>Instant automatic booking</strong>
+                <small>Anyone can book &amp; pay right away when dates are open.</small>
+              </div>
+            </label>
+          </div>
+        </div>
+
         <label className="buy-toggle-row form-full">
           <input
             type="checkbox"
@@ -952,15 +1029,26 @@ function ListingForm({ form, setForm, files, setFiles, verified, onSubmit, savin
 
       <label className="file-drop listing-image-drop">
         <ImagePlus size={19} />
-        <span>{files.length ? `${files.length} photo${files.length === 1 ? '' : 's'} selected` : 'Upload up to 8 product photos (JPEG, PNG, or WebP)'}</span>
+        <span>
+          {files.length
+            ? `${files.length} photo${files.length === 1 ? '' : 's'} selected`
+            : editing
+              ? 'Upload new photos (optional — leave empty to keep existing photos)'
+              : 'Upload up to 8 product photos (JPEG, PNG, or WebP)'}
+        </span>
         <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => setFiles(Array.from(event.target.files || []).slice(0, 8))} />
       </label>
 
       <div className="form-submit-row">
-        <p>Listings are reviewed by an administrator before appearing in public search.</p>
-        <button disabled={saving || !verified} className="button button-dark">
-          {saving ? 'Uploading & submitting…' : 'Submit listing'} <ArrowRight size={15} />
-        </button>
+        <p>{editing ? 'Booking mode and Buy Now updates apply immediately on approved listings.' : 'Listings are reviewed by an administrator before appearing in public search.'}</p>
+        <div className="form-submit-buttons">
+          {editing && (
+            <button type="button" className="button button-quiet" onClick={onCancelEdit}>Cancel</button>
+          )}
+          <button disabled={saving || !verified} className="button button-dark">
+            {saving ? 'Saving…' : editing ? 'Save changes' : 'Submit listing'} <ArrowRight size={15} />
+          </button>
+        </div>
       </div>
     </form>
   );

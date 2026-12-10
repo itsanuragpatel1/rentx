@@ -1,4 +1,4 @@
-import { ArrowUpRight, MapPin, Star } from 'lucide-react';
+import { ArrowUpRight, MapPin, Star, Zap } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { money } from '../format.js';
 
@@ -10,6 +10,9 @@ export default function ListingCard({ listing }) {
       <div className="listing-image-wrap">
         <img src={listing.images?.[0]?.url || fallbackImage} alt={listing.title} className="listing-image" />
         <span className="category-chip">{listing.category}</span>
+        {listing.bookingMode === 'instant' && (
+          <span className="instant-chip"><Zap size={11} /> Instant</span>
+        )}
         <span className="listing-arrow"><ArrowUpRight size={17} /></span>
       </div>
       <div className="listing-card-body">

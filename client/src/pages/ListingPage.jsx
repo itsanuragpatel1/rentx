@@ -1,21 +1,27 @@
 import {
   ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   CalendarDays,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   MapPin,
   MessageSquareText,
   ShieldCheck,
   ShoppingBag,
   Star,
-  Truck
+  Truck,
+  X,
+  Zap
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import api, { getErrorMessage } from '../api.js';
 import Loading from '../components/Loading.jsx';
+import PaymentDialog from '../components/PaymentDialog.jsx';
 import { DELIVERY_FEE_INR, money } from '../format.js';
 
 const tomorrow = () => {
@@ -43,7 +49,8 @@ export default function ListingPage({ user, setNotice }) {
   const [fulfillmentMode, setFulfillmentMode] = useState('self_pickup');
   const [dropAddress, setDropAddress] = useState('');
   const [busy, setBusy] = useState(false);
-  const [buying, setBuying] = useState(false);
+  const [paymentMode, setPaymentMode] = useState(null); // 'instant_rent' | 'buy' | null
+  const [requestConfirmation, setRequestConfirmation] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -72,21 +79,40 @@ export default function ListingPage({ user, setNotice }) {
   const rentSubtotal = listing ? listing.pricePerDay * (days || 1) : 0;
   const rentTotal = listing ? rentSubtotal + deliveryFee + listing.deposit : 0;
   const buyTotal = listing?.buyPrice ? listing.buyPrice + deliveryFee : 0;
+  const isInstantBooking = listing?.bookingMode === 'instant';
 
-  const book = async (event) => {
+  const validateFulfillment = () => {
+    if (fulfillmentMode === 'delivery' && dropAddress.trim().length < 6) {
+      setNotice({ type: 'error', message: 'Enter your full drop / delivery address before continuing.' });
+      return false;
+    }
+    return true;
+  };
+
+  const handleRentSubmit = async (event) => {
     event.preventDefault();
     if (!user) { navigate('/login'); return; }
+    if (!validateFulfillment()) return;
+
+    if (isInstantBooking) {
+      setPaymentMode('instant_rent');
+      return;
+    }
+
     setBusy(true);
     try {
-      await api.post('/bookings', {
+      const { data } = await api.post('/bookings', {
         listingId: listing._id,
         startAt: new Date(`${startDate}T10:00:00`).toISOString(),
         endAt: new Date(`${endDate}T10:00:00`).toISOString(),
         fulfillmentMode,
         dropAddress: fulfillmentMode === 'delivery' ? dropAddress.trim() : ''
       });
-      setNotice({ type: 'success', message: 'Request sent. The owner will confirm your dates.' });
-      navigate('/dashboard');
+      setRequestConfirmation({
+        booking: data.booking,
+        days: days || 1,
+        total: rentTotal
+      });
     } catch (error) {
       if (error.response?.status === 403 && error.response?.data?.error?.toLowerCase().includes('identity verification')) {
         setIdentityStatus('not_submitted');
@@ -96,31 +122,29 @@ export default function ListingPage({ user, setNotice }) {
     } finally { setBusy(false); }
   };
 
-  const buyNow = async () => {
+  const handleBuyClick = () => {
     if (!user) { navigate('/login'); return; }
-    if (fulfillmentMode === 'delivery' && dropAddress.trim().length < 6) {
-      setNotice({ type: 'error', message: 'Enter your drop / delivery address above before buying.' });
-      return;
-    }
-    setBuying(true);
-    try {
-      const { data } = await api.post('/bookings/buy', {
+    if (!validateFulfillment()) return;
+    setPaymentMode('buy');
+  };
+
+  const confirmPayment = async () => {
+    if (paymentMode === 'instant_rent') {
+      const { data } = await api.post('/bookings', {
         listingId: listing._id,
+        startAt: new Date(`${startDate}T10:00:00`).toISOString(),
+        endAt: new Date(`${endDate}T10:00:00`).toISOString(),
         fulfillmentMode,
         dropAddress: fulfillmentMode === 'delivery' ? dropAddress.trim() : ''
       });
-      setNotice({
-        type: 'success',
-        message: `Buy Now confirmed! Handoff code: ${data.pickupOtp}.`
-      });
-      navigate('/dashboard');
-    } catch (error) {
-      if (error.response?.status === 403 && error.response?.data?.error?.toLowerCase().includes('identity verification')) {
-        setIdentityStatus('not_submitted');
-        return;
-      }
-      setNotice({ type: 'error', message: getErrorMessage(error) });
-    } finally { setBuying(false); }
+      return data;
+    }
+    const { data } = await api.post('/bookings/buy', {
+      listingId: listing._id,
+      fulfillmentMode,
+      dropAddress: fulfillmentMode === 'delivery' ? dropAddress.trim() : ''
+    });
+    return data;
   };
 
   if (!listing) return <Loading label="Loading listing details…" />;
@@ -138,6 +162,17 @@ export default function ListingPage({ user, setNotice }) {
     unavailable: ['Check your verification status', 'Open your account settings to confirm your identity verification status.']
   };
   const identityMessage = identityMessages[identityStatus];
+
+  const paymentLines = paymentMode === 'buy'
+    ? [
+        { label: `Final product price (${listing.title})`, amount: listing.buyPrice },
+        { label: fulfillmentMode === 'delivery' ? 'Pickup & drop delivery' : 'Direct pickup', amount: deliveryFee, display: deliveryFee > 0 ? money(deliveryFee) : 'Free (₹0)' }
+      ]
+    : [
+        { label: `${money(listing.pricePerDay)} × ${days || 1} ${days === 1 ? 'day' : 'days'}`, amount: rentSubtotal },
+        { label: fulfillmentMode === 'delivery' ? 'Pickup & drop delivery' : 'Direct pickup', amount: deliveryFee, display: deliveryFee > 0 ? money(deliveryFee) : 'Free (₹0)' },
+        { label: 'Refundable security deposit', amount: listing.deposit }
+      ];
 
   return (
     <main className="listing-page">
@@ -164,7 +199,12 @@ export default function ListingPage({ user, setNotice }) {
           <div className="listing-info">
             <div className="listing-title-row">
               <div>
-                <span className="listing-category-pill">{formatCategory(listing.category)} · Available in {listing.location?.city}</span>
+                <div className="listing-pill-row">
+                  <span className="listing-category-pill">{formatCategory(listing.category)} · Available in {listing.location?.city}</span>
+                  <span className={isInstantBooking ? 'booking-mode-pill instant' : 'booking-mode-pill'}>
+                    {isInstantBooking ? <><Zap size={13} /> Instant booking</> : <><Clock size={13} /> Owner approval</>}
+                  </span>
+                </div>
                 <h1>{listing.title}</h1>
               </div>
               <div className="listing-rating-large">
@@ -197,7 +237,7 @@ export default function ListingPage({ user, setNotice }) {
               <div className="protection-icon"><ShieldCheck size={19} /></div>
               <div>
                 <strong>RentX handoff &amp; deposit protection</strong>
-                <p>One-time verification codes, pickup and return condition photos, and clear deposit settlement protect both renter and owner.</p>
+                <p>Condition photos before pickup and return, one-time OTP handoff codes, and clear deposit settlement protect both sides.</p>
               </div>
             </div>
 
@@ -264,10 +304,18 @@ export default function ListingPage({ user, setNotice }) {
               <strong>{money(listing.pricePerDay)}</strong>
               <span> / day</span>
             </div>
-            <span className="rate-tag">{money(listing.deposit)} refundable deposit</span>
+            <span className="rate-tag">{money(listing.deposit)} deposit</span>
           </div>
 
-          <form onSubmit={book}>
+          <div className="booking-mode-banner">
+            {isInstantBooking ? (
+              <><Zap size={15} /><span><strong>Instant booking:</strong> Pay right away when your dates are available.</span></>
+            ) : (
+              <><Clock size={15} /><span><strong>Owner approval:</strong> Send a request first, then pay once approved.</span></>
+            )}
+          </div>
+
+          <form onSubmit={handleRentSubmit}>
             <div className="date-fields">
               <label>
                 <span><CalendarDays size={13} /> Pick-up</span>
@@ -354,7 +402,7 @@ export default function ListingPage({ user, setNotice }) {
             </div>
 
             <div className="booking-total">
-              <span>Total due after owner approval</span>
+              <span>{isInstantBooking ? 'Total payable now' : 'Total due after approval'}</span>
               <strong>{money(rentTotal)}</strong>
             </div>
 
@@ -370,8 +418,16 @@ export default function ListingPage({ user, setNotice }) {
                 </div>
               </div>
             ) : (
-              <button disabled={busy || buying || !days} className="button button-dark button-wide">
-                <span>{busy ? 'Sending request…' : user ? `Rent · ${money(rentTotal)}` : `Sign in to rent · ${money(rentTotal)}`}</span>
+              <button disabled={busy || !days} className="button button-dark button-wide">
+                <span>
+                  {busy
+                    ? 'Sending request…'
+                    : user
+                      ? isInstantBooking
+                        ? `Book & Pay · ${money(rentTotal)}`
+                        : `Request to rent · ${money(rentTotal)}`
+                      : `Sign in to rent · ${money(rentTotal)}`}
+                </span>
                 <ArrowUpRight size={17} />
               </button>
             )}
@@ -394,25 +450,78 @@ export default function ListingPage({ user, setNotice }) {
               {(!user || identityStatus === 'approved') && (
                 <button
                   type="button"
-                  disabled={buying || busy}
-                  onClick={buyNow}
+                  disabled={busy}
+                  onClick={handleBuyClick}
                   className="button button-primary button-wide"
                 >
-                  <span>{buying ? 'Confirming purchase…' : user ? `Buy Now · ${money(buyTotal)}` : `Sign in to Buy · ${money(buyTotal)}`}</span>
+                  <span>{user ? `Buy Now · ${money(buyTotal)}` : `Sign in to Buy · ${money(buyTotal)}`}</span>
                   <ArrowUpRight size={17} />
                 </button>
               )}
             </div>
           )}
 
-          <p className="booking-caption">Rentals are only charged after owner approval. Payments are simulated for demo testing.</p>
+          <p className="booking-caption">
+            {isInstantBooking
+              ? 'Simulated checkout opens before confirming your dates.'
+              : 'You are only asked to pay after the owner approves your request.'}
+          </p>
           <div className="booking-perks">
-            <span><Check size={14} /> No hidden fees</span>
-            <span><Check size={14} /> OTP-verified handoffs</span>
+            <span><Check size={14} /> Condition photo required before handoff</span>
+            <span><Check size={14} /> OTP-verified pickup &amp; return</span>
             <span><Check size={14} /> Protected deposit settlement</span>
           </div>
         </aside>
       </div>
+
+      {/* Approval Request Sent Confirmation Modal */}
+      {requestConfirmation && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="request-sent-title">
+          <div className="modal-card payment-modal">
+            <button type="button" className="modal-close" onClick={() => setRequestConfirmation(null)} aria-label="Close confirmation">
+              <X size={18} />
+            </button>
+            <div className="payment-state payment-success">
+              <div className="success-check"><CheckCircle2 size={42} /></div>
+              <h3 id="request-sent-title">Request sent successfully</h3>
+              <p>
+                Your rental request for <strong>{listing.title}</strong> ({requestConfirmation.days} {requestConfirmation.days === 1 ? 'day' : 'days'}) has been sent to the owner. Once approved, you can complete payment from your Dashboard.
+              </p>
+              <div className="payment-receipt">
+                <div><span>Status</span><strong>Awaiting owner approval</strong></div>
+                <div><span>Fulfillment</span><strong>{fulfillmentMode === 'delivery' ? 'Pickup & drop delivery' : 'Direct pickup (Free)'}</strong></div>
+                <div><span>Amount due on approval</span><strong>{money(requestConfirmation.total)}</strong></div>
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="button button-dark" onClick={() => navigate('/dashboard#bookings')}>
+                  Go to Dashboard <ArrowRight size={16} />
+                </button>
+                <button type="button" className="button button-quiet" onClick={() => setRequestConfirmation(null)}>
+                  Stay on listing
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Payment Summary & Processing Dialog (for Instant Booking & Buy Now) */}
+      <PaymentDialog
+        open={Boolean(paymentMode)}
+        title={paymentMode === 'buy' ? 'Complete Buy Now payment' : 'Complete booking payment'}
+        subtitle={listing.title}
+        lines={paymentLines}
+        totalAmount={paymentMode === 'buy' ? buyTotal : rentTotal}
+        confirmLabel={`Confirm & Pay ${money(paymentMode === 'buy' ? buyTotal : rentTotal)}`}
+        successTitle={paymentMode === 'buy' ? 'Purchase confirmed!' : 'Booking confirmed!'}
+        successMessage="Open your order timeline in the Dashboard to upload a pickup condition photo and unlock your handoff OTP."
+        onConfirm={confirmPayment}
+        onClose={() => setPaymentMode(null)}
+        onGoDashboard={() => {
+          setPaymentMode(null);
+          navigate('/dashboard#bookings');
+        }}
+      />
     </main>
   );
 }

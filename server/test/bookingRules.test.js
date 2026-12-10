@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blockingBookingStatuses, calculateRentalDays, overlaps } from '../src/services/bookingRules.js';
+import {
+  DELIVERY_FEE_INR,
+  blockingBookingStatuses,
+  calculateDeliveryFee,
+  calculateRentalDays,
+  overlaps
+} from '../src/services/bookingRules.js';
 
 test('date ranges detect overlap but allow adjacent handoffs', () => {
   assert.equal(overlaps('2026-04-10T10:00:00Z', '2026-04-12T10:00:00Z', '2026-04-11T09:00:00Z', '2026-04-13T10:00:00Z'), true);
@@ -15,4 +21,10 @@ test('rental duration rounds partial days up and every active request blocks dat
   assert.ok(blockingBookingStatuses.includes('disputed'));
   assert.equal(blockingBookingStatuses.includes('completed'), false);
   assert.equal(blockingBookingStatuses.includes('cancelled'), false);
+});
+
+test('delivery fee is zero for direct pickup and fixed INR charge for delivery', () => {
+  assert.equal(calculateDeliveryFee('self_pickup'), 0);
+  assert.equal(calculateDeliveryFee('delivery'), DELIVERY_FEE_INR);
+  assert.ok(DELIVERY_FEE_INR > 0);
 });

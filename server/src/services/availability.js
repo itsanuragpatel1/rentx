@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { Listing } from '../models/Listing.js';
 import { Booking } from '../models/Booking.js';
 import { httpError } from '../middleware/errors.js';
@@ -30,6 +30,9 @@ export async function createBookingWithAvailability({ listing, renter, startAt, 
     const deliveryFee = calculateDeliveryFee(fulfillmentMode);
     const pickupAddress = [listing.location?.address, listing.location?.city].filter(Boolean).join(', ');
     const isDelivery = fulfillmentMode === 'delivery';
+    const isInstant = listing.bookingMode === 'instant';
+    const pickupOtp = isInstant ? String(randomInt(100000, 1000000)) : null;
+
     return await Booking.create({
       listing: listing._id,
       renter,
@@ -37,6 +40,11 @@ export async function createBookingWithAvailability({ listing, renter, startAt, 
       orderType: 'rent',
       startAt,
       endAt,
+      status: isInstant ? 'confirmed' : 'requested',
+      ...(isInstant ? {
+        pickupOtpHash: createHash('sha256').update(pickupOtp).digest('hex'),
+        otpExpiresAt: new Date(new Date(startAt).getTime() + 24 * 60 * 60 * 1000)
+      } : {}),
       fulfillment: {
         mode: fulfillmentMode,
         pickupAddress,
@@ -50,8 +58,9 @@ export async function createBookingWithAvailability({ listing, renter, startAt, 
         amount: days * listing.pricePerDay + deliveryFee,
         deliveryFee,
         depositAmount: listing.deposit,
-        status: 'unpaid',
-        method: 'simulated'
+        status: isInstant ? 'paid' : 'unpaid',
+        method: 'simulated',
+        ...(isInstant ? { paidAt: new Date(), reference: `SIM-INST-${randomUUID()}` } : {})
       }
     });
   } finally {

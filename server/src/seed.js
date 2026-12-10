@@ -27,6 +27,7 @@ const examples = [
     deposit: 2000,
     allowBuy: true,
     buyPrice: 6800,
+    bookingMode: 'instant',
     city: 'Bengaluru',
     address: '100 Feet Road, Indiranagar',
     image: {
@@ -43,6 +44,7 @@ const examples = [
     deposit: 1500,
     allowBuy: true,
     buyPrice: 5400,
+    bookingMode: 'approval',
     city: 'Pune',
     address: 'Lane 6, Koregaon Park',
     image: {
@@ -59,6 +61,7 @@ const examples = [
     deposit: 3500,
     allowBuy: true,
     buyPrice: 18500,
+    bookingMode: 'instant',
     city: 'Mumbai',
     address: 'Pali Hill, Bandra West',
     image: {
@@ -75,6 +78,7 @@ const examples = [
     deposit: 8000,
     allowBuy: true,
     buyPrice: 58000,
+    bookingMode: 'approval',
     city: 'New Delhi',
     address: 'Hauz Khas Village, South Delhi',
     image: {
@@ -91,6 +95,7 @@ const examples = [
     deposit: 4000,
     allowBuy: true,
     buyPrice: 28900,
+    bookingMode: 'approval',
     city: 'Hyderabad',
     address: 'Road No. 36, Jubilee Hills',
     image: {
@@ -107,6 +112,7 @@ const examples = [
     deposit: 1500,
     allowBuy: true,
     buyPrice: 8200,
+    bookingMode: 'instant',
     city: 'Chennai',
     address: 'Gandhi Nagar, Adyar',
     image: {
@@ -123,6 +129,7 @@ const examples = [
     deposit: 1200,
     allowBuy: true,
     buyPrice: 11500,
+    bookingMode: 'instant',
     city: 'Jaipur',
     address: 'Gaurav Tower Marg, Malviya Nagar',
     image: {
@@ -139,6 +146,7 @@ const examples = [
     deposit: 4500,
     allowBuy: true,
     buyPrice: 24500,
+    bookingMode: 'approval',
     city: 'Mumbai',
     address: 'Hiranandani Gardens, Powai',
     image: {

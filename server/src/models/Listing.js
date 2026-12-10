@@ -9,6 +9,7 @@ const listingSchema = new mongoose.Schema({
   deposit: { type: Number, required: true, min: 0 },
   allowBuy: { type: Boolean, default: false },
   buyPrice: { type: Number, min: 1 },
+  bookingMode: { type: String, enum: ['approval', 'instant'], default: 'approval' },
   location: {
     city: { type: String, required: true, trim: true, index: true },
     address: { type: String, required: true, trim: true },

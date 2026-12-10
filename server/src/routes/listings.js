@@ -11,21 +11,28 @@ const router = Router();
 const isCloudinaryUrl = (value) => {
   try { return new URL(value).hostname === 'res.cloudinary.com'; } catch { return false; }
 };
-const listingInput = z.object({
+const listingBaseSchema = z.object({
   title: z.string().trim().min(5).max(120),
   description: z.string().trim().min(20).max(5000),
   category: z.enum(['electronics', 'tools', 'outdoor', 'home', 'events', 'vehicles', 'other']),
   pricePerDay: z.number().positive().max(1000000),
   deposit: z.number().min(0).max(10000000),
-  allowBuy: z.boolean().optional().default(false),
+  allowBuy: z.boolean().optional(),
   buyPrice: z.number().positive().max(10000000).optional(),
+  bookingMode: z.enum(['approval', 'instant']).optional(),
   city: z.string().trim().min(2).max(100),
   address: z.string().trim().min(3).max(250),
   images: z.array(z.object({
     url: z.string().url().refine(isCloudinaryUrl, 'Images must be uploaded to configured Cloudinary storage.'),
     publicId: z.string().optional()
-  })).max(10).default([])
+  })).max(10).optional()
 });
+const listingInput = listingBaseSchema.extend({
+  allowBuy: z.boolean().optional().default(false),
+  bookingMode: z.enum(['approval', 'instant']).optional().default('approval'),
+  images: listingBaseSchema.shape.images.default([])
+});
+const listingPatchInput = listingBaseSchema.partial();
 
 router.get('/', asyncHandler(async (req, res) => {
   const query = z.object({
@@ -64,6 +71,7 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
     deposit: data.deposit,
     allowBuy: data.allowBuy,
     buyPrice: data.allowBuy ? data.buyPrice : undefined,
+    bookingMode: data.bookingMode,
     location: { city: data.city, address: data.address },
     images: data.images
   });
@@ -86,10 +94,14 @@ router.get('/:id', asyncHandler(async (req, res) => {
 router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
   const listing = await Listing.findOne({ _id: req.params.id, owner: req.user.id });
   if (!listing) throw httpError(404, 'Listing not found.');
-  if (listing.status === 'approved') {
-    throw httpError(400, 'Approved listings and listing status cannot be edited here.');
+  const data = listingPatchInput.parse(req.body);
+  const changedFields = Object.keys(data).filter((key) => data[key] !== undefined);
+  const onlyBookingSettingsChanged = changedFields.length > 0
+    && changedFields.every((key) => ['bookingMode', 'allowBuy', 'buyPrice'].includes(key));
+
+  if (listing.status === 'approved' && !onlyBookingSettingsChanged) {
+    listing.status = 'pending';
   }
-  const data = listingInput.partial().parse(req.body);
   if (data.title !== undefined) listing.title = data.title;
   if (data.description !== undefined) listing.description = data.description;
   if (data.category !== undefined) listing.category = data.category;
@@ -97,14 +109,17 @@ router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
   if (data.deposit !== undefined) listing.deposit = data.deposit;
   if (data.allowBuy !== undefined) listing.allowBuy = data.allowBuy;
   if (data.buyPrice !== undefined) listing.buyPrice = data.buyPrice;
+  if (data.bookingMode !== undefined) listing.bookingMode = data.bookingMode;
   if (!listing.allowBuy) listing.buyPrice = undefined;
   else if (!listing.buyPrice) throw httpError(400, 'Enter a final Buy Now price when selling is enabled.');
   if (data.city !== undefined) listing.location.city = data.city;
   if (data.address !== undefined) listing.location.address = data.address;
   if (data.images !== undefined) listing.images = data.images;
-  listing.status = 'pending';
+  if (listing.status !== 'approved') listing.status = 'pending';
   await listing.save();
-  await notifyUser(listing.owner, { type: 'listing', title: 'Listing updated', message: `${listing.title} has been resubmitted for approval.`, href: '/dashboard' });
+  if (listing.status === 'pending') {
+    await notifyUser(listing.owner, { type: 'listing', title: 'Listing updated', message: `${listing.title} has been resubmitted for approval.`, href: '/dashboard' });
+  }
   res.json({ listing });
 }));
 
