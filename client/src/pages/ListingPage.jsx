@@ -514,7 +514,7 @@ export default function ListingPage({ user, setNotice }) {
         totalAmount={paymentMode === 'buy' ? buyTotal : rentTotal}
         confirmLabel={`Confirm & Pay ${money(paymentMode === 'buy' ? buyTotal : rentTotal)}`}
         successTitle={paymentMode === 'buy' ? 'Purchase confirmed!' : 'Booking confirmed!'}
-        successMessage="Open your order timeline in the Dashboard to upload a pickup condition photo and unlock your handoff OTP."
+        successMessage="Once the owner uploads pickup photos, your handoff OTP will arrive via email and unlock in your Order Timeline."
         onConfirm={confirmPayment}
         onClose={() => setPaymentMode(null)}
         onGoDashboard={() => {

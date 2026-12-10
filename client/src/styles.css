@@ -378,7 +378,7 @@ h1 em, h2 em { font-family: var(--serif); font-style: italic; font-weight: 400; 
 .booking-row-meta { display: flex; flex-wrap: wrap; gap: 14px; color: #51594d; font-size: 13px; font-weight: 500; }
 .booking-row-meta span { display: inline-flex; align-items: center; gap: 5px; }
 .status-pill { width: max-content; min-height: 24px; padding: 3px 10px; display: inline-flex; align-items: center; border-radius: 999px; background: #eef0eb; color: #4e554a; font-size: 12px; font-weight: 700; white-space: nowrap; }
-.status-approved, .status-completed, .status-active { background: #eaf3d8; color: #435c19; }
+.status-approved, .status-completed, .status-returned, .status-active { background: #eaf3d8; color: #435c19; }
 .status-pending, .status-requested, .status-return_requested, .status-confirmed { background: #fff1d4; color: #825d18; }
 .status-rejected, .status-cancelled, .status-overdue, .status-disputed { background: #ffeae5; color: #a13a26; }
 .status-not_submitted, .status-open { background: #eef0eb; color: #4e554a; }
@@ -872,6 +872,18 @@ h1 em, h2 em { font-family: var(--serif); font-style: italic; font-weight: 400; 
 .inspection-choice.active { border-color: #5f782a; background: #f2f7e8; }
 .inspection-choice.active.damage { border-color: #c5513c; background: #fff4f1; }
 .timeline-footer-actions { margin-top: 18px; padding-top: 14px; border-top: 1px solid #ecefe7; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.dashboard-badge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.live-pill { padding: 6px 11px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #d5dcd0; border-radius: 999px; background: rgba(255, 255, 255, .82); color: #596155; font-size: 12px; font-weight: 600; }
+.live-pill.online { border-color: #c2d99b; background: #eef6df; color: #3d5912; }
+.role-step-hint { color: #6c5218; font-size: 12px; font-weight: 600; line-height: 1.45; }
+.role-step-ready { display: inline-flex; align-items: center; gap: 6px; color: #3d5912; font-size: 12px; font-weight: 600; }
+.otp-verify-panel { display: grid; gap: 10px; padding: 12px; border: 1px solid #cfe0b0; border-radius: 8px; background: #f2f8e6; }
+.otp-verify-panel.locked { border-color: #dfe4d8; background: #f4f6f1; }
+.otp-locked-note, .otp-ready-note { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.45; }
+.otp-locked-note { color: #5d6459; }
+.otp-locked-note svg { flex: 0 0 auto; margin-top: 2px; color: #7a8275; }
+.otp-ready-note { color: #334b10; font-weight: 600; }
+.otp-ready-note svg { flex: 0 0 auto; margin-top: 2px; color: #4d6c1c; }
 @media (max-width: 650px) {
   .booking-mode-grid, .inspection-options { grid-template-columns: 1fr; }
   .timeline-modal, .payment-modal { padding: 20px 16px; }

@@ -1,3 +1,4 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -22,10 +23,11 @@ import {
   Truck,
   Upload,
   WalletCards,
+  Wifi,
   X,
   Zap
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import api, { getErrorMessage } from '../api.js';
 import Loading from '../components/Loading.jsx';
@@ -52,13 +54,10 @@ const emptyListingForm = {
   address: ''
 };
 
-export default function DashboardPage({ user, notifications = [], onRefreshNotifications, setNotice }) {
+export default function DashboardPage({ user, notifications = [], onRefreshNotifications, realtimeConnected = false, setNotice }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const [bookings, setBookings] = useState([]);
-  const [listings, setListings] = useState([]);
-  const [tickets, setTickets] = useState([]);
-  const [kyc, setKyc] = useState(null);
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState(() => {
     if (location.hash === '#list') return 'listings';
     if (location.hash === '#identity') return 'account';
@@ -70,28 +69,38 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
   const [bookingFilter, setBookingFilter] = useState('all');
   const [selectedBookingId, setSelectedBookingId] = useState(null);
   const [paymentBooking, setPaymentBooking] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [listingForm, setListingForm] = useState(emptyListingForm);
   const [listingFiles, setListingFiles] = useState([]);
   const [kycFile, setKycFile] = useState(null);
   const [supportForm, setSupportForm] = useState({ subject: '', message: '' });
 
-  const load = useCallback(async () => {
-    try {
-      const [bookingData, listingData, ticketData, kycData] = await Promise.all([
-        api.get('/bookings'), api.get('/listings/mine'), api.get('/support'), api.get('/auth/kyc')
-      ]);
-      setBookings(bookingData.data.bookings);
-      setListings(listingData.data.items);
-      setTickets(ticketData.data.tickets);
-      setKyc(kycData.data);
-    } catch (error) {
-      setNotice({ type: 'error', message: getErrorMessage(error) });
-    } finally { setLoading(false); }
-  }, [setNotice]);
+  const { data: bookings = [], isLoading: bookingsLoading } = useQuery({
+    queryKey: ['bookings', user._id],
+    queryFn: async () => (await api.get('/bookings')).data.bookings
+  });
+  const { data: listings = [], isLoading: listingsLoading } = useQuery({
+    queryKey: ['listings-mine', user._id],
+    queryFn: async () => (await api.get('/listings/mine')).data.items
+  });
+  const { data: tickets = [] } = useQuery({
+    queryKey: ['support-tickets', user._id],
+    queryFn: async () => (await api.get('/support')).data.tickets
+  });
+  const { data: kyc = null } = useQuery({
+    queryKey: ['kyc-status', user._id],
+    queryFn: async () => (await api.get('/auth/kyc')).data
+  });
 
-  useEffect(() => { load(); }, [load]);
+  const loading = bookingsLoading || listingsLoading;
+
+  const invalidateDashboard = () => {
+    queryClient.invalidateQueries({ queryKey: ['bookings', user._id] });
+    queryClient.invalidateQueries({ queryKey: ['listings-mine', user._id] });
+    queryClient.invalidateQueries({ queryKey: ['support-tickets', user._id] });
+    queryClient.invalidateQueries({ queryKey: ['kyc-status', user._id] });
+    onRefreshNotifications?.();
+  };
 
   useEffect(() => {
     if (location.hash === '#list') {
@@ -146,15 +155,8 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
   const runAction = async (action, successMessage = 'Changes saved.') => {
     try {
       const response = await action();
-      if (response?.data?.pickupOtp) {
-        setNotice({ type: 'success', message: `Pickup code ready: ${response.data.pickupOtp}` });
-      } else if (response?.data?.returnOtp) {
-        setNotice({ type: 'success', message: `Return code: ${response.data.returnOtp}. Share it with the owner at handoff.` });
-      } else {
-        setNotice({ type: 'success', message: successMessage });
-      }
-      await load();
-      onRefreshNotifications?.();
+      setNotice({ type: 'success', message: response?.data?.message || successMessage });
+      invalidateDashboard();
       return true;
     } catch (error) { setNotice({ type: 'error', message: getErrorMessage(error) }); }
     return false;
@@ -214,7 +216,7 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
       setEditingListingId(null);
       setShowCreateForm(false);
       setActiveTab('listings');
-      await load();
+      invalidateDashboard();
     } catch (error) { setNotice({ type: 'error', message: getErrorMessage(error) }); }
     finally { setSaving(false); }
   };
@@ -227,7 +229,7 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
       await uploadOne(kycFile, '/auth/kyc', 'document');
       setNotice({ type: 'success', message: 'Identity document submitted privately for review.' });
       setKycFile(null);
-      await load();
+      invalidateDashboard();
     } catch (error) { setNotice({ type: 'error', message: getErrorMessage(error) }); }
     finally { setSaving(false); }
   };
@@ -269,9 +271,20 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
   const pendingIncoming = bookings.filter((item) => item.status === 'requested' && String(item.owner?._id || item.owner) === user._id).length;
   const needsAttentionCount = bookings.filter((item) => {
     const isOwner = String(item.owner?._id || item.owner) === user._id;
+    const hasPickupPhotos = (item.pickupEvidence?.urls?.length || 0) > 0;
+    const hasReturnPhotos = (item.returnEvidence?.urls?.length || 0) > 0;
     return (
-      (isOwner && ['requested', 'confirmed', 'return_requested'].includes(item.status))
-      || (!isOwner && ['approved', 'confirmed', 'overdue'].includes(item.status))
+      (isOwner && (
+        item.status === 'requested'
+        || (item.status === 'confirmed' && !hasPickupPhotos)
+        || (['active', 'overdue'].includes(item.status) && !hasReturnPhotos)
+      ))
+      || (!isOwner && (
+        item.status === 'approved'
+        || (item.status === 'confirmed' && hasPickupPhotos)
+        || (item.status === 'return_requested' && hasReturnPhotos)
+        || item.status === 'overdue'
+      ))
     );
   }).length;
   const activeCount = bookings.filter((item) => ['requested', 'approved', 'confirmed', 'active', 'return_requested', 'overdue'].includes(item.status)).length;
@@ -282,9 +295,20 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
     if (bookingFilter === 'buy') return booking.orderType === 'buy';
     if (bookingFilter === 'action') {
       const isOwner = String(booking.owner?._id || booking.owner) === user._id;
+      const hasPickupPhotos = (booking.pickupEvidence?.urls?.length || 0) > 0;
+      const hasReturnPhotos = (booking.returnEvidence?.urls?.length || 0) > 0;
       return (
-        (isOwner && ['requested', 'confirmed', 'return_requested'].includes(booking.status))
-        || (!isOwner && ['approved', 'confirmed', 'overdue'].includes(booking.status))
+        (isOwner && (
+          booking.status === 'requested'
+          || (booking.status === 'confirmed' && !hasPickupPhotos)
+          || (['active', 'overdue'].includes(booking.status) && !hasReturnPhotos)
+        ))
+        || (!isOwner && (
+          booking.status === 'approved'
+          || (booking.status === 'confirmed' && hasPickupPhotos)
+          || (booking.status === 'return_requested' && hasReturnPhotos)
+          || booking.status === 'overdue'
+        ))
       );
     }
     return true;
@@ -307,7 +331,12 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
       <div className="dashboard-hero">
         <div className="dashboard-hero-inner">
           <div className="dashboard-hero-copy">
-            <span className="hero-badge"><span className="eyebrow-dot" /> Member Dashboard</span>
+            <div className="dashboard-badge-row">
+              <span className="hero-badge"><span className="eyebrow-dot" /> Member Dashboard</span>
+              <span className={realtimeConnected ? 'live-pill online' : 'live-pill'}>
+                <Wifi size={12} /> {realtimeConnected ? 'Live sync active' : 'Auto-sync fallback'}
+              </span>
+            </div>
             <h1>Welcome back, <em>{user.name?.split(' ')[0]}</em></h1>
             <p>Manage your rentals, Buy Now orders, published listings, and identity verification from one place.</p>
             <div className="dashboard-hero-actions">
@@ -631,11 +660,10 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
         totalAmount={paymentBookingTotal}
         confirmLabel={`Confirm & Pay ${money(paymentBookingTotal)}`}
         successTitle="Payment successful!"
-        successMessage="Your booking is confirmed. Upload a pickup condition photo in the Order Timeline to unlock your 6-digit handoff OTP."
+        successMessage="Your booking is confirmed. Once the owner uploads pickup photos, your handoff OTP will arrive via email and unlock in your Order Timeline."
         onConfirm={async () => {
           const { data } = await api.post(`/bookings/${paymentBooking._id}/pay`);
-          await load();
-          onRefreshNotifications?.();
+          invalidateDashboard();
           return data;
         }}
         onClose={() => setPaymentBooking(null)}

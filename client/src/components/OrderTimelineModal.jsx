@@ -8,6 +8,7 @@ import {
   Clock,
   CreditCard,
   KeyRound,
+  Lock,
   MapPin,
   PackageCheck,
   ShieldCheck,
@@ -15,7 +16,7 @@ import {
   Truck,
   X
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import api from '../api.js';
 import { money } from '../format.js';
 
@@ -26,7 +27,9 @@ const humanStatus = (value = '') => {
 };
 
 /**
- * Interactive step-by-step Order & Rental Timeline drawer/modal for both participants.
+ * Interactive real-time Order Timeline:
+ * - Pickup: Owner uploads pickup photos -> Renter's email-OTP verification unlocks -> status becomes ACTIVE.
+ * - Return: Owner uploads return photos (+ optional damage note) -> Renter's return OTP unlocks -> status becomes RETURNED.
  */
 export default function OrderTimelineModal({
   booking,
@@ -39,14 +42,19 @@ export default function OrderTimelineModal({
 }) {
   const [pickupOtpInput, setPickupOtpInput] = useState('');
   const [returnOtpInput, setReturnOtpInput] = useState('');
-  const [unlockedPickupOtp, setUnlockedPickupOtp] = useState('');
-  const [unlockedReturnOtp, setUnlockedReturnOtp] = useState('');
   const [inspectionOutcome, setInspectionOutcome] = useState('no_issue');
   const [damageNote, setDamageNote] = useState('');
   const [reviewRating, setReviewRating] = useState('5');
   const [reviewText, setReviewText] = useState('');
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (booking) {
+      setInspectionOutcome(booking.returnInspection?.outcome || 'no_issue');
+      setDamageNote(booking.returnInspection?.outcome === 'damage_reported' ? (booking.returnInspection?.note || '') : '');
+    }
+  }, [booking?._id, booking?.returnInspection?.outcome, booking?.returnInspection?.note]);
 
   if (!booking) return null;
 
@@ -58,6 +66,7 @@ export default function OrderTimelineModal({
   const returnPhotos = booking.returnEvidence?.urls || [];
   const pickupLoc = booking.fulfillment?.pickupAddress || [booking.listing?.location?.address, booking.listing?.location?.city].filter(Boolean).join(', ');
   const isPaid = ['paid', 'settled'].includes(booking.payment?.status);
+  const isFinalDone = ['returned', 'completed'].includes(status);
 
   const exec = async (fn, msg) => {
     setBusy(true);
@@ -65,35 +74,16 @@ export default function OrderTimelineModal({
     finally { setBusy(false); }
   };
 
-  const handleUnlockPickupOtp = async () => {
-    setBusy(true);
-    try {
-      const { data } = await api.post(`/bookings/${booking._id}/pickup-code`);
-      setUnlockedPickupOtp(data.pickupOtp);
-    } catch (error) {
-      await runAction(() => Promise.reject(error));
-    } finally { setBusy(false); }
-  };
-
-  const handleRequestReturnOtp = async () => {
-    setBusy(true);
-    try {
-      const ok = await runAction(async () => {
-        const res = await api.post(`/bookings/${booking._id}/return-request`);
-        setUnlockedReturnOtp(res.data.returnOtp);
-        return res;
-      }, 'Return handoff requested.');
-      return ok;
-    } finally { setBusy(false); }
-  };
-
   const stepDone = {
     placed: true,
-    approved: isBuy || booking.listing?.bookingMode === 'instant' || ['approved', 'confirmed', 'active', 'return_requested', 'overdue', 'completed', 'disputed'].includes(status),
+    approved: isBuy || booking.listing?.bookingMode === 'instant' || ['approved', 'confirmed', 'active', 'return_requested', 'overdue', 'returned', 'completed', 'disputed'].includes(status),
     paid: isPaid,
-    pickup: ['active', 'return_requested', 'overdue', 'completed', 'disputed'].includes(status),
-    returned: ['completed', 'disputed'].includes(status)
+    pickup: ['active', 'return_requested', 'overdue', 'returned', 'completed', 'disputed'].includes(status),
+    returned: ['returned', 'completed', 'disputed'].includes(status)
   };
+
+  const pickupOtpReady = status === 'confirmed' && pickupPhotos.length > 0;
+  const returnOtpReady = status === 'return_requested' && returnPhotos.length > 0;
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="timeline-modal-title">
@@ -155,7 +145,7 @@ export default function OrderTimelineModal({
                 <strong>2. Owner approval</strong>
                 <p>
                   {booking.listing?.bookingMode === 'instant'
-                    ? 'Instant booking enabled — no waiting for approval.'
+                    ? 'Instant booking enabled — automatically approved.'
                     : stepDone.approved
                       ? 'Owner approved your dates.'
                       : status === 'cancelled'
@@ -184,7 +174,7 @@ export default function OrderTimelineModal({
               <p>
                 {stepDone.paid
                   ? `Paid ${money(booking.payment?.amount)} (${booking.payment?.reference || 'Simulated Pay'})`
-                  : 'Complete payment once approved to lock in handoff.'}
+                  : 'Complete payment once approved to start handoff.'}
               </p>
               {!isOwner && status === 'approved' && (
                 <div className="timeline-step-actions">
@@ -196,15 +186,15 @@ export default function OrderTimelineModal({
             </div>
           </li>
 
-          {/* Step 4: Pickup photo + OTP */}
+          {/* Step 4: Pickup Verification (Owner uploads photo -> Renter verifies emailed OTP) */}
           <li className={`timeline-step ${stepDone.pickup ? 'done' : status === 'confirmed' ? 'current' : ''}`}>
             <span className="timeline-marker">{stepDone.pickup ? <Check size={14} /> : <Camera size={14} />}</span>
             <div className="timeline-step-body">
-              <strong>{isBuy ? '3' : '4'}. Pickup photo &amp; OTP verification</strong>
+              <strong>{isBuy ? '3' : '4'}. Pickup photos &amp; OTP verification</strong>
               <p>
                 {stepDone.pickup
-                  ? 'Pickup condition photo recorded and handoff OTP verified.'
-                  : 'Upload at least 1 condition photo before receiving the item to unlock and verify the 6-digit handoff OTP.'}
+                  ? 'Pickup verification completed.'
+                  : 'Owner uploads product photos before handover. Once uploaded, the renter verifies using the OTP sent to their email.'}
               </p>
 
               {pickupPhotos.length > 0 && (
@@ -220,46 +210,70 @@ export default function OrderTimelineModal({
 
               {status === 'confirmed' && (
                 <div className="timeline-step-panel">
-                  <label className="button button-quiet button-small">
-                    <Camera size={15} /> {pickupPhotos.length ? 'Add another pickup photo' : 'Upload pickup condition photo (Required)'}
-                    <input
-                      hidden
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      onChange={(event) => {
-                        const file = event.target.files[0];
-                        if (file) uploadEvidence(booking._id, 'pickup', file);
-                        event.target.value = '';
-                      }}
-                    />
-                  </label>
-
-                  {pickupPhotos.length === 0 ? (
-                    <small className="step-requirement-note">Upload a photo first to unlock the pickup verification code.</small>
-                  ) : !isOwner ? (
-                    <div className="otp-unlock-row">
-                      <button type="button" disabled={busy} className="button button-primary button-small" onClick={handleUnlockPickupOtp}>
-                        <KeyRound size={14} /> {unlockedPickupOtp ? 'Refresh Pickup OTP' : 'Show Pickup OTP'}
-                      </button>
-                      {unlockedPickupOtp && <span className="otp-badge">OTP: <strong>{unlockedPickupOtp}</strong></span>}
-                    </div>
+                  {isOwner ? (
+                    <>
+                      <label className="button button-dark button-small">
+                        <Camera size={15} /> {pickupPhotos.length ? 'Add another pickup photo' : 'Upload pickup photos (Step 1)'}
+                        <input
+                          hidden
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          onChange={(event) => {
+                            const file = event.target.files[0];
+                            if (file) uploadEvidence(booking._id, 'pickup', file);
+                            event.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {pickupPhotos.length === 0 ? (
+                        <small className="role-step-hint">Upload at least one photo of the product before handover to email the pickup OTP to the renter.</small>
+                      ) : (
+                        <small className="role-step-ready">
+                          <Check size={14} /> Pickup photos uploaded. The OTP has been emailed to the renter — waiting for renter verification.
+                        </small>
+                      )}
+                    </>
                   ) : (
-                    <div className="code-action">
-                      <input
-                        inputMode="numeric"
-                        maxLength="6"
-                        placeholder="Enter 6-digit OTP"
-                        value={pickupOtpInput}
-                        onChange={(event) => setPickupOtpInput(event.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="button button-dark button-small"
-                        disabled={busy || pickupOtpInput.length !== 6}
-                        onClick={() => exec(() => api.post(`/bookings/${booking._id}/pickup`, { otp: pickupOtpInput }), isBuy ? 'Handoff verified. Order completed.' : 'Pickup verified. Rental is now active.')}
-                      >
-                        {isBuy ? 'Verify handoff' : 'Verify pickup'}
-                      </button>
+                    <div className={`otp-verify-panel ${pickupOtpReady ? '' : 'locked'}`}>
+                      {!pickupOtpReady ? (
+                        <div className="otp-locked-note">
+                          <Lock size={15} />
+                          <span>Waiting for the owner to upload pickup photos before handover. Your OTP box will unlock automatically.</span>
+                        </div>
+                      ) : (
+                        <div className="otp-ready-note">
+                          <KeyRound size={15} />
+                          <span>Owner uploaded pickup photos. Check your email for the 6-digit OTP and inspect the item before confirming.</span>
+                        </div>
+                      )}
+                      <div className="code-action">
+                        <input
+                          inputMode="numeric"
+                          maxLength="6"
+                          disabled={!pickupOtpReady || busy}
+                          placeholder={pickupOtpReady ? 'Enter emailed 6-digit OTP' : 'Waiting for photos…'}
+                          value={pickupOtpInput}
+                          onChange={(event) => setPickupOtpInput(event.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="button button-dark button-small"
+                          disabled={!pickupOtpReady || busy || pickupOtpInput.length !== 6}
+                          onClick={() => exec(() => api.post(`/bookings/${booking._id}/pickup`, { otp: pickupOtpInput }), isBuy ? 'Handoff verified.' : 'Pickup verified — rental is now ACTIVE.')}
+                        >
+                          Verify pickup
+                        </button>
+                      </div>
+                      {pickupOtpReady && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className="text-button"
+                          onClick={() => exec(() => api.post(`/bookings/${booking._id}/pickup-code`), 'A fresh pickup OTP was sent to your email.')}
+                        >
+                          Didn’t receive the email? Resend pickup OTP
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -267,18 +281,18 @@ export default function OrderTimelineModal({
             </div>
           </li>
 
-          {/* Step 5 & 6: Return photo + OTP + Inspection (Rentals only) */}
+          {/* Step 5: Return Verification (Rentals only: Owner uploads return photos -> Renter verifies emailed OTP) */}
           {!isBuy && (
             <li className={`timeline-step ${stepDone.returned ? 'done' : ['active', 'overdue', 'return_requested'].includes(status) ? 'current' : ''}`}>
               <span className="timeline-marker">{stepDone.returned ? <Check size={14} /> : <ShieldCheck size={14} />}</span>
               <div className="timeline-step-body">
-                <strong>5. Return photo, OTP &amp; condition check</strong>
+                <strong>5. Return photos &amp; OTP verification</strong>
                 <p>
                   {stepDone.returned
                     ? booking.returnInspection?.outcome === 'damage_reported'
                       ? `Damage complaint raised: ${booking.returnInspection.note}`
-                      : 'Returned with no issues reported. Full deposit released.'
-                    : 'Attach a return condition photo before generating the return OTP. Owner checks condition on return (defaults to No issue).'}
+                      : 'Return verification completed with no issues. Deposit settled.'
+                    : 'Owner uploads return photos after receiving the item back. Once uploaded, the renter verifies return with the OTP sent to their email.'}
                 </p>
 
                 {returnPhotos.length > 0 && (
@@ -294,103 +308,130 @@ export default function OrderTimelineModal({
 
                 {['active', 'overdue', 'return_requested'].includes(status) && (
                   <div className="timeline-step-panel">
-                    {['active', 'overdue', 'return_requested'].includes(status) && (
-                      <label className="button button-quiet button-small">
-                        <Camera size={15} /> {returnPhotos.length ? 'Add another return photo' : 'Attach return condition photo (Required)'}
-                        <input
-                          hidden
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp"
-                          onChange={(event) => {
-                            const file = event.target.files[0];
-                            if (file) uploadEvidence(booking._id, 'return', file);
-                            event.target.value = '';
-                          }}
-                        />
-                      </label>
-                    )}
+                    {isOwner ? (
+                      <>
+                        <label className="button button-dark button-small">
+                          <Camera size={15} /> {returnPhotos.length ? 'Add another return photo' : 'Upload return photos (after receiving item)'}
+                          <input
+                            hidden
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={(event) => {
+                              const file = event.target.files[0];
+                              if (file) uploadEvidence(booking._id, 'return', file);
+                              event.target.value = '';
+                            }}
+                          />
+                        </label>
 
-                    {!isOwner && ['active', 'overdue', 'return_requested'].includes(status) && (
-                      returnPhotos.length === 0 ? (
-                        <small className="step-requirement-note">Attach a return photo first to generate your return OTP.</small>
-                      ) : (
-                        <div className="otp-unlock-row">
-                          <button type="button" disabled={busy} className="button button-dark button-small" onClick={handleRequestReturnOtp}>
-                            <KeyRound size={14} /> {status === 'return_requested' ? 'Refresh Return OTP' : 'Request Return & Get OTP'}
+                        <div className="inspection-box">
+                          <span className="inspection-title">Return condition inspection (defaults to No issue)</span>
+                          <div className="inspection-options">
+                            <label className={inspectionOutcome === 'no_issue' ? 'inspection-choice active' : 'inspection-choice'}>
+                              <input
+                                type="radio"
+                                name={`inspection-${booking._id}`}
+                                checked={inspectionOutcome === 'no_issue'}
+                                onChange={() => setInspectionOutcome('no_issue')}
+                              />
+                              <div>
+                                <strong>No issue — release deposit</strong>
+                                <small>Full deposit returned on OTP verification</small>
+                              </div>
+                            </label>
+                            <label className={inspectionOutcome === 'damage_reported' ? 'inspection-choice active damage' : 'inspection-choice'}>
+                              <input
+                                type="radio"
+                                name={`inspection-${booking._id}`}
+                                checked={inspectionOutcome === 'damage_reported'}
+                                onChange={() => setInspectionOutcome('damage_reported')}
+                              />
+                              <div>
+                                <strong>Report damage / complaint</strong>
+                                <small>Opens admin dispute review with return photos</small>
+                              </div>
+                            </label>
+                          </div>
+
+                          {inspectionOutcome === 'damage_reported' && (
+                            <label className="field-label">
+                              Describe the damage or issue (min 20 characters)
+                              <textarea
+                                rows="3"
+                                value={damageNote}
+                                onChange={(event) => setDamageNote(event.target.value)}
+                                placeholder="Describe any damage or missing accessories…"
+                              />
+                            </label>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={busy || (inspectionOutcome === 'damage_reported' && damageNote.trim().length < 20)}
+                            className="button button-quiet button-small"
+                            onClick={() => exec(
+                              () => api.patch(`/bookings/${booking._id}/return-inspection`, {
+                                inspectionOutcome,
+                                damageNote: inspectionOutcome === 'damage_reported' ? damageNote.trim() : ''
+                              }),
+                              'Return inspection saved.'
+                            )}
+                          >
+                            Save inspection status
                           </button>
-                          {unlockedReturnOtp && <span className="otp-badge">Return OTP: <strong>{unlockedReturnOtp}</strong></span>}
-                        </div>
-                      )
-                    )}
-
-                    {isOwner && status === 'return_requested' && (
-                      <div className="inspection-box">
-                        <span className="inspection-title">Return condition inspection</span>
-                        <div className="inspection-options">
-                          <label className={inspectionOutcome === 'no_issue' ? 'inspection-choice active' : 'inspection-choice'}>
-                            <input
-                              type="radio"
-                              name={`inspection-${booking._id}`}
-                              checked={inspectionOutcome === 'no_issue'}
-                              onChange={() => setInspectionOutcome('no_issue')}
-                            />
-                            <div>
-                              <strong>No issue — release deposit</strong>
-                              <small>Default if item is returned in good condition</small>
-                            </div>
-                          </label>
-                          <label className={inspectionOutcome === 'damage_reported' ? 'inspection-choice active damage' : 'inspection-choice'}>
-                            <input
-                              type="radio"
-                              name={`inspection-${booking._id}`}
-                              checked={inspectionOutcome === 'damage_reported'}
-                              onChange={() => setInspectionOutcome('damage_reported')}
-                            />
-                            <div>
-                              <strong>Report damage / raise complaint</strong>
-                              <small>Sends return photos &amp; claim to Admin for deposit settlement</small>
-                            </div>
-                          </label>
                         </div>
 
-                        {inspectionOutcome === 'damage_reported' && (
-                          <label className="field-label">
-                            Describe the damage or missing item (min 20 characters)
-                            <textarea
-                              rows="3"
-                              value={damageNote}
-                              onChange={(event) => setDamageNote(event.target.value)}
-                              placeholder="Explain what was damaged or missing so Admin can settle the deposit…"
-                            />
-                          </label>
+                        {returnPhotos.length === 0 ? (
+                          <small className="role-step-hint">Upload return photos once you receive the item back to email the return OTP to the renter.</small>
+                        ) : (
+                          <small className="role-step-ready">
+                            <Check size={14} /> Return photos uploaded. Return OTP emailed to the renter — waiting for renter verification.
+                          </small>
                         )}
-
+                      </>
+                    ) : (
+                      <div className={`otp-verify-panel ${returnOtpReady ? '' : 'locked'}`}>
+                        {!returnOtpReady ? (
+                          <div className="otp-locked-note">
+                            <Lock size={15} />
+                            <span>Waiting for the owner to upload return photos after receiving the product back.</span>
+                          </div>
+                        ) : (
+                          <div className="otp-ready-note">
+                            <KeyRound size={15} />
+                            <span>
+                              Owner uploaded return photos ({booking.returnInspection?.outcome === 'damage_reported' ? 'Damage reported' : 'No issue noted'}). Enter the return OTP sent to your email.
+                            </span>
+                          </div>
+                        )}
                         <div className="code-action">
                           <input
                             inputMode="numeric"
                             maxLength="6"
-                            placeholder="Return OTP"
+                            disabled={!returnOtpReady || busy}
+                            placeholder={returnOtpReady ? 'Enter emailed return OTP' : 'Waiting for return photos…'}
                             value={returnOtpInput}
                             onChange={(event) => setReturnOtpInput(event.target.value)}
                           />
                           <button
                             type="button"
                             className="button button-dark button-small"
-                            disabled={busy || returnOtpInput.length !== 6 || (inspectionOutcome === 'damage_reported' && damageNote.trim().length < 20)}
-                            onClick={() => exec(
-                              () => api.post(`/bookings/${booking._id}/return`, {
-                                otp: returnOtpInput,
-                                inspectionOutcome,
-                                damageNote: inspectionOutcome === 'damage_reported' ? damageNote.trim() : ''
-                              }),
-                              inspectionOutcome === 'damage_reported'
-                                ? 'Return verified and damage complaint sent for admin review.'
-                                : 'Return verified with no issues. Deposit released.'
-                            )}
+                            disabled={!returnOtpReady || busy || returnOtpInput.length !== 6}
+                            onClick={() => exec(() => api.post(`/bookings/${booking._id}/return`, { otp: returnOtpInput }), 'Return verified.')}
                           >
-                            Verify return &amp; finish
+                            Verify return
                           </button>
                         </div>
+                        {returnOtpReady && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className="text-button"
+                            onClick={() => exec(() => api.post(`/bookings/${booking._id}/return-request`), 'A fresh return OTP was sent to your email.')}
+                          >
+                            Didn’t receive the email? Resend return OTP
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -399,20 +440,20 @@ export default function OrderTimelineModal({
             </li>
           )}
 
-          {/* Final Step: Settlement / Dispute / Review */}
-          {['completed', 'disputed'].includes(status) && (
-            <li className={`timeline-step ${status === 'completed' ? 'done' : 'current'}`}>
+          {/* Final Step: Returned / Settled / Disputed / Review */}
+          {['returned', 'completed', 'disputed'].includes(status) && (
+            <li className={`timeline-step ${isFinalDone ? 'done' : 'current'}`}>
               <span className="timeline-marker">
-                {status === 'completed' ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
+                {isFinalDone ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
               </span>
               <div className="timeline-step-body">
-                <strong>{isBuy ? '4' : '6'}. {status === 'disputed' ? 'Dispute under admin review' : 'Completed & settled'}</strong>
+                <strong>{isBuy ? '4' : '6'}. {status === 'disputed' ? 'Dispute under admin review' : 'Returned & settled'}</strong>
                 {booking.depositSettlement?.settledAt && (
                   <p>
                     Deposit settled: {money(booking.depositSettlement.amountToRenter)} to renter · {money(booking.depositSettlement.amountToOwner)} to owner.
                   </p>
                 )}
-                {!isOwner && status === 'completed' && !reviewSubmitted && (
+                {!isOwner && isFinalDone && !reviewSubmitted && (
                   <form
                     className="review-inline"
                     onSubmit={async (event) => {
@@ -443,7 +484,7 @@ export default function OrderTimelineModal({
               <ArrowDownToLine size={14} /> Incident PDF
             </button>
           )}
-          {['active', 'return_requested', 'overdue', 'completed'].includes(status) && (
+          {['active', 'return_requested', 'overdue', 'returned', 'completed'].includes(status) && (
             <button
               type="button"
               className="text-button dispute-button"

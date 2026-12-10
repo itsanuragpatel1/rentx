@@ -1,4 +1,4 @@
-import { createHash, randomInt, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { Listing } from '../models/Listing.js';
 import { Booking } from '../models/Booking.js';
 import { httpError } from '../middleware/errors.js';
@@ -31,7 +31,6 @@ export async function createBookingWithAvailability({ listing, renter, startAt, 
     const pickupAddress = [listing.location?.address, listing.location?.city].filter(Boolean).join(', ');
     const isDelivery = fulfillmentMode === 'delivery';
     const isInstant = listing.bookingMode === 'instant';
-    const pickupOtp = isInstant ? String(randomInt(100000, 1000000)) : null;
 
     return await Booking.create({
       listing: listing._id,
@@ -41,10 +40,6 @@ export async function createBookingWithAvailability({ listing, renter, startAt, 
       startAt,
       endAt,
       status: isInstant ? 'confirmed' : 'requested',
-      ...(isInstant ? {
-        pickupOtpHash: createHash('sha256').update(pickupOtp).digest('hex'),
-        otpExpiresAt: new Date(new Date(startAt).getTime() + 24 * 60 * 60 * 1000)
-      } : {}),
       fulfillment: {
         mode: fulfillmentMode,
         pickupAddress,

@@ -1,6 +1,8 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import api from './api.js';
+import { createRealtimeSocket } from './realtime.js';
 import SiteHeader from './components/SiteHeader.jsx';
 import Loading from './components/Loading.jsx';
 import HomePage from './pages/HomePage.jsx';
@@ -14,12 +16,13 @@ import SupportPage from './pages/SupportPage.jsx';
 export default function App() {
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
   const isAdminRoute = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
   const [user, setUser] = useState(() => {
     try { return JSON.parse(localStorage.getItem('rental_user') || 'null'); } catch { return null; }
   });
   const [authLoading, setAuthLoading] = useState(Boolean(localStorage.getItem('rental_token')));
-  const [notifications, setNotifications] = useState([]);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [notice, setNotice] = useState(null);
 
   const saveSession = useCallback((token, nextUser) => {
@@ -44,37 +47,66 @@ export default function App() {
   useEffect(() => {
     const clearSession = () => {
       setUser(null);
-      setNotifications([]);
+      queryClient.removeQueries({ queryKey: ['notifications'] });
+      queryClient.removeQueries({ queryKey: ['bookings'] });
+      queryClient.removeQueries({ queryKey: ['listings-mine'] });
       if (!['/login', '/register'].includes(location.pathname)) {
         setNotice({ type: 'error', message: 'Your session expired. Please sign in again.' });
       }
     };
     window.addEventListener('rental:unauthorized', clearSession);
     return () => window.removeEventListener('rental:unauthorized', clearSession);
-  }, [location.pathname]);
+  }, [location.pathname, queryClient]);
+
+  const { data: notifications = [] } = useQuery({
+    queryKey: ['notifications', user?._id],
+    queryFn: async () => (await api.get('/notifications')).data.notifications,
+    enabled: Boolean(user && !isAdminRoute)
+  });
 
   const reloadNotifications = useCallback(() => {
     if (!user) return;
-    api.get('/notifications').then(({ data }) => setNotifications(data.notifications)).catch(() => {});
-  }, [user]);
+    queryClient.invalidateQueries({ queryKey: ['notifications', user._id] });
+  }, [queryClient, user]);
 
   useEffect(() => {
-    if (!user) { setNotifications([]); return; }
-    let active = true;
-    const load = () => api.get('/notifications').then(({ data }) => { if (active) setNotifications(data.notifications); }).catch(() => {});
-    load();
-    const timer = window.setInterval(load, 60000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [user]);
+    const token = localStorage.getItem('rental_token');
+    if (!user || !token || isAdminRoute) {
+      setRealtimeConnected(false);
+      return undefined;
+    }
+
+    const socket = createRealtimeSocket(token);
+    const syncWorkspace = () => {
+      queryClient.invalidateQueries({ queryKey: ['bookings', user._id] });
+      queryClient.invalidateQueries({ queryKey: ['notifications', user._id] });
+      queryClient.invalidateQueries({ queryKey: ['listings-mine', user._id] });
+    };
+
+    socket.on('connect', () => {
+      setRealtimeConnected(true);
+      syncWorkspace();
+    });
+    socket.on('disconnect', () => {
+      setRealtimeConnected(false);
+    });
+    socket.on('booking:updated', syncWorkspace);
+
+    return () => {
+      socket.off('booking:updated', syncWorkspace);
+      socket.disconnect();
+      setRealtimeConnected(false);
+    };
+  }, [isAdminRoute, queryClient, user]);
 
   const logout = useCallback(() => {
     localStorage.removeItem('rental_token');
     localStorage.removeItem('rental_user');
     setUser(null);
-    setNotifications([]);
+    queryClient.clear();
     setNotice({ type: 'success', message: 'You have signed out.' });
     navigate('/');
-  }, [navigate]);
+  }, [navigate, queryClient]);
 
   if (authLoading && !isAdminRoute) return <Loading label="Getting your space ready…" />;
 
@@ -88,7 +120,7 @@ export default function App() {
         <Route path="/login" element={user ? <Navigate to="/dashboard" replace /> : <AuthPage mode="login" onAuth={saveSession} />} />
         <Route path="/register" element={user ? <Navigate to="/dashboard" replace /> : <AuthPage mode="register" onAuth={saveSession} />} />
         <Route path="/auth/callback" element={<AuthCallback onAuth={saveSession} />} />
-        <Route path="/dashboard" element={user ? <DashboardPage user={user} notifications={notifications} onRefreshNotifications={reloadNotifications} setNotice={setNotice} /> : <Navigate to="/login" replace />} />
+        <Route path="/dashboard" element={user ? <DashboardPage user={user} notifications={notifications} onRefreshNotifications={reloadNotifications} realtimeConnected={realtimeConnected} setNotice={setNotice} /> : <Navigate to="/login" replace />} />
         <Route path="/admin" element={<AdminPage setNotice={setNotice} />} />
         <Route path="/admin/login" element={<Navigate to="/admin" replace />} />
         <Route path="/support" element={user ? <SupportPage user={user} setNotice={setNotice} /> : <Navigate to="/login" replace />} />
@@ -98,7 +130,7 @@ export default function App() {
         <footer className="site-footer">
           <div className="footer-inner">
             <Link to="/" className="brand footer-brand"><span className="brand-mark">R</span><span>RentX</span></Link>
-            
+            <span>Good things are better shared.</span>
             <div><Link to="/support">Support</Link><span>© {new Date().getFullYear()} RentX</span></div>
           </div>
         </footer>

@@ -16,6 +16,7 @@ import { createBookingWithAvailability } from '../services/availability.js';
 import { calculateDeliveryFee } from '../services/bookingRules.js';
 import { formatINR } from '../services/emailTemplates.js';
 import { notifyUser } from '../services/notifications.js';
+import { emitBookingUpdate } from '../services/realtime.js';
 import { uploadImage } from '../services/uploads.js';
 
 const router = Router();
@@ -97,7 +98,7 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
       type: 'booking',
       title: isInstant ? 'Instant booking confirmed' : 'New rental request',
       message: isInstant
-        ? `${req.user.name} booked and paid for ${listing.title}${modeSummary}.`
+        ? `${req.user.name} booked and paid for ${listing.title}${modeSummary}. Upload pickup photos to send the handoff OTP.`
         : `${req.user.name} requested ${listing.title}${modeSummary}.`,
       href: '/dashboard#bookings',
       meta: { orderType: 'rent', details: rentDetails }
@@ -106,12 +107,13 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
       type: 'booking',
       title: isInstant ? 'Booking confirmed' : 'Request sent',
       message: isInstant
-        ? `Your instant booking for ${listing.title} is confirmed. Upload a pickup photo in your order timeline to unlock the handoff OTP.`
+        ? `Your instant booking for ${listing.title} is confirmed. Once the owner uploads pickup photos, you will receive your handoff OTP via email.`
         : `Your request for ${listing.title} is with the owner for approval.`,
       href: '/dashboard#bookings',
       meta: { orderType: 'rent', details: rentDetails }
     })
   ]);
+  emitBookingUpdate(booking, isInstant ? 'booking:confirmed' : 'booking:requested');
   res.status(201).json({ booking, instantConfirmed: isInstant });
 }));
 
@@ -133,7 +135,6 @@ router.post('/buy', requireAuth, asyncHandler(async (req, res) => {
   const deliveryFee = calculateDeliveryFee(fulfillmentMode);
   const pickupAddress = [listing.location?.address, listing.location?.city].filter(Boolean).join(', ');
   const isDelivery = fulfillmentMode === 'delivery';
-  const pickupOtp = createOtp();
   const startAt = new Date();
   const endAt = new Date(startAt.getTime() + 24 * 60 * 60 * 1000);
 
@@ -145,8 +146,6 @@ router.post('/buy', requireAuth, asyncHandler(async (req, res) => {
     startAt,
     endAt,
     status: 'confirmed',
-    pickupOtpHash: hashOtp(pickupOtp),
-    otpExpiresAt: new Date(startAt.getTime() + 7 * 24 * 60 * 60 * 1000),
     fulfillment: {
       mode: fulfillmentMode,
       pickupAddress,
@@ -180,18 +179,19 @@ router.post('/buy', requireAuth, asyncHandler(async (req, res) => {
     notifyUser(listing.owner, {
       type: 'booking',
       title: 'New Buy Now order',
-      message: `${req.user.name} purchased ${listing.title}${modeSummary}. Upload/confirm condition photo before verifying handoff OTP.`,
+      message: `${req.user.name} purchased ${listing.title}${modeSummary}. Upload pickup photos to send the handoff OTP to the buyer.`,
       href: '/dashboard#bookings',
       meta: { orderType: 'buy', details: buyDetails }
     }),
     notifyUser(req.user.id, {
       type: 'booking',
       title: 'Purchase confirmed',
-      message: `Your Buy Now order for ${listing.title} is confirmed. Upload a handoff photo in your order timeline to unlock the pickup OTP.`,
+      message: `Your Buy Now order for ${listing.title} is confirmed. Once the seller uploads handoff photos, your OTP will be sent to your email.`,
       href: '/dashboard#bookings',
       meta: { orderType: 'buy', details: buyDetails }
     })
   ]);
+  emitBookingUpdate(booking, 'booking:confirmed');
   res.status(201).json({ booking });
 }));
 
@@ -218,8 +218,9 @@ router.post('/:id/decision', requireAuth, asyncHandler(async (req, res) => {
     type: 'booking',
     title: action === 'approve' ? 'Rental request approved' : 'Rental request declined',
     message: action === 'approve' ? 'Pay securely in the app to confirm your rental.' : 'The owner declined your request.',
-    href: '/dashboard'
+    href: '/dashboard#bookings'
   });
+  emitBookingUpdate(updated, action === 'approve' ? 'booking:approved' : 'booking:declined');
   res.json({ booking: updated });
 }));
 
@@ -241,7 +242,8 @@ router.post('/:id/cancel', requireAuth, asyncHandler(async (req, res) => {
     throw httpError(409, 'Paid or in-progress rentals need support review rather than ordinary cancellation.');
   }
   const otherParty = String(updated.renter) === req.user.id ? updated.owner : updated.renter;
-  await notifyUser(otherParty, { type: 'booking', title: 'Rental request cancelled', message: 'A participant cancelled this unpaid booking request.', href: '/dashboard' });
+  await notifyUser(otherParty, { type: 'booking', title: 'Rental request cancelled', message: 'A participant cancelled this unpaid booking request.', href: '/dashboard#bookings' });
+  emitBookingUpdate(updated, 'booking:cancelled');
   res.json({ booking: updated });
 }));
 
@@ -250,22 +252,20 @@ router.post('/:id/pay', requireAuth, asyncHandler(async (req, res) => {
   if (!current) throw httpError(404, 'Booking not found.');
   if (String(current.renter) !== req.user.id) throw httpError(403, 'Only the renter can make this payment.');
   if (current.status !== 'approved' || current.payment.status !== 'unpaid') throw httpError(409, 'This booking is not ready for payment.');
-  const pickupOtp = createOtp();
   const booking = await Booking.findOneAndUpdate(
     { _id: current.id, renter: req.user.id, status: 'approved', 'payment.status': 'unpaid' },
     { $set: {
       'payment.status': 'paid',
       'payment.paidAt': new Date(),
       'payment.reference': `SIM-${randomUUID()}`,
-      status: 'confirmed',
-      pickupOtpHash: hashOtp(pickupOtp),
-      otpExpiresAt: new Date(current.startAt.getTime() + 24 * 60 * 60 * 1000)
+      status: 'confirmed'
     } },
     { new: true, runValidators: true }
   );
   if (!booking) throw httpError(409, 'This booking is not ready for payment.');
-  await notifyUser(booking.owner, { type: 'booking', title: 'Rental confirmed', message: 'Payment is recorded. Renter will upload a pickup condition photo before handoff.', href: '/dashboard' });
-  await notifyUser(booking.renter, { type: 'booking', title: 'Rental confirmed', message: 'Payment confirmed. Upload a pickup condition photo in your order timeline to unlock your handoff OTP.', href: '/dashboard' });
+  await notifyUser(booking.owner, { type: 'booking', title: 'Rental confirmed', message: 'Payment is recorded. Upload pickup photos before handover to send the pickup OTP to the renter.', href: '/dashboard#bookings' });
+  await notifyUser(booking.renter, { type: 'booking', title: 'Rental confirmed', message: 'Payment confirmed. Once the owner uploads pickup photos, you will receive your handoff OTP via email.', href: '/dashboard#bookings' });
+  emitBookingUpdate(booking, 'booking:confirmed');
   res.json({
     message: 'Simulated payment recorded. No real money was charged.',
     booking
@@ -277,7 +277,7 @@ router.post('/:id/pickup-code', requireAuth, otpLimiter, asyncHandler(async (req
   if (!current) throw httpError(404, 'Booking not found.');
   if (String(current.renter) !== req.user.id) throw httpError(403, 'Only the renter can request a pickup code.');
   if (current.status !== 'confirmed' || current.payment.status !== 'paid') throw httpError(409, 'This booking is not ready for pickup verification.');
-  if (!current.pickupEvidence?.urls?.length) throw httpError(409, 'Upload at least one pickup condition photo before unlocking the pickup OTP.');
+  if (!current.pickupEvidence?.urls?.length) throw httpError(409, 'Owner must upload pickup condition photos before requesting the pickup OTP.');
   const pickupOtp = createOtp();
   const expiresAt = new Date(Math.max(Date.now(), current.startAt.getTime()) + 24 * 60 * 60 * 1000);
   const booking = await Booking.findOneAndUpdate(
@@ -288,125 +288,158 @@ router.post('/:id/pickup-code', requireAuth, otpLimiter, asyncHandler(async (req
   if (!booking) throw httpError(409, 'This booking is no longer ready for pickup verification.');
   await notifyUser(req.user.id, {
     type: 'booking',
-    title: 'Pickup code ready',
-    message: `Your pickup verification code is ${pickupOtp}. Show it to the owner at handoff.`,
+    title: 'Pickup verification OTP',
+    message: `Your pickup verification code is ${pickupOtp}. Inspect the product and enter this OTP in your dashboard to start your rental.`,
     href: '/dashboard#bookings',
     meta: { otp: pickupOtp, otpLabel: 'Pickup Verification OTP' }
   });
-  res.json({ message: 'Pickup verification code generated.', booking, pickupOtp });
+  emitBookingUpdate(booking, 'pickup:otp_sent');
+  res.json({ message: 'Pickup verification OTP sent to your email.', booking });
 }));
 
 router.post('/:id/pickup', requireAuth, otpLimiter, asyncHandler(async (req, res) => {
   const { otp, note = '' } = z.object({ otp: z.string().regex(/^\d{6}$/), note: z.string().max(1000).optional().default('') }).parse(req.body);
   const booking = await Booking.findById(req.params.id).select('+pickupOtpHash +otpExpiresAt');
   if (!booking) throw httpError(404, 'Booking not found.');
-  if (String(booking.owner) !== req.user.id) throw httpError(403, 'Only the listing owner can verify pickup.');
+  if (String(booking.renter) !== req.user.id) throw httpError(403, 'Only the renter can verify pickup with the OTP.');
   if (booking.status !== 'confirmed' || !booking.pickupOtpHash) throw httpError(409, 'This booking is not ready for pickup verification.');
-  if (!booking.pickupEvidence?.urls?.length) throw httpError(409, 'A pickup condition photo must be uploaded before verifying handoff.');
-  if (Date.now() < booking.startAt.getTime()) throw httpError(409, 'Pickup verification is available from the scheduled start time.');
-  if (!booking.otpExpiresAt || booking.otpExpiresAt < new Date()) throw httpError(400, 'The pickup code has expired. Ask the renter to refresh it.');
+  if (!booking.pickupEvidence?.urls?.length) throw httpError(409, 'Owner must upload pickup condition photos before verifying pickup.');
+  if (!booking.otpExpiresAt || booking.otpExpiresAt < new Date()) throw httpError(400, 'The pickup code has expired. Request a new code.');
   if (!matchesOtp(booking.pickupOtpHash, otp)) throw httpError(400, 'Pickup code is incorrect.');
-  const nextStatus = booking.orderType === 'buy' ? 'completed' : 'active';
-  const set = { status: nextStatus, pickupEvidence: { note, submittedAt: new Date(), urls: booking.pickupEvidence?.urls || [] } };
-  if (booking.orderType === 'buy') set.actualReturnedAt = new Date();
+  const nextStatus = booking.orderType === 'buy' ? 'returned' : 'active';
+  const set = { status: nextStatus, pickupEvidence: { note: note || booking.pickupEvidence?.note || '', submittedAt: booking.pickupEvidence?.submittedAt || new Date(), urls: booking.pickupEvidence?.urls || [] } };
+  if (booking.orderType === 'buy') {
+    set.actualReturnedAt = new Date();
+    set['payment.status'] = 'settled';
+  }
   const updated = await Booking.findOneAndUpdate(
-    { _id: booking.id, owner: req.user.id, status: 'confirmed', pickupOtpHash: booking.pickupOtpHash, otpExpiresAt: { $gte: new Date() } },
+    { _id: booking.id, renter: req.user.id, status: 'confirmed', pickupOtpHash: booking.pickupOtpHash, otpExpiresAt: { $gte: new Date() } },
     { $set: set, $unset: { pickupOtpHash: 1, otpExpiresAt: 1 } },
     { new: true, runValidators: true }
   );
   if (!updated) throw httpError(409, 'Pickup has already been verified or the code expired.');
-  await notifyUser(booking.renter, {
-    type: 'booking',
-    title: booking.orderType === 'buy' ? 'Purchase handoff completed' : 'Rental picked up',
-    message: booking.orderType === 'buy' ? 'Your purchased item handoff is complete.' : 'Pickup is verified. Record condition evidence in your booking details.',
-    href: '/dashboard'
-  });
+  await Promise.all([
+    notifyUser(booking.owner, {
+      type: 'booking',
+      title: booking.orderType === 'buy' ? 'Purchase handoff verified' : 'Pickup verified — rental active',
+      message: booking.orderType === 'buy' ? 'The buyer verified handoff using the OTP.' : 'The renter verified pickup using the OTP. Rental is now ACTIVE.',
+      href: '/dashboard#bookings'
+    }),
+    notifyUser(booking.renter, {
+      type: 'booking',
+      title: booking.orderType === 'buy' ? 'Purchase handoff completed' : 'Pickup verified — rental active',
+      message: booking.orderType === 'buy' ? 'Your purchased item handoff is complete.' : 'Pickup verification complete. Your rental is now ACTIVE.',
+      href: '/dashboard#bookings'
+    })
+  ]);
+  emitBookingUpdate(updated, 'pickup:verified');
   res.json({ booking: updated });
 }));
 
-router.post('/:id/return-request', requireAuth, asyncHandler(async (req, res) => {
+router.post('/:id/return-request', requireAuth, otpLimiter, asyncHandler(async (req, res) => {
   const booking = await Booking.findById(req.params.id).select('+returnOtpHash +otpExpiresAt');
   if (!booking) throw httpError(404, 'Booking not found.');
   if (booking.orderType === 'buy') throw httpError(409, 'Purchased items do not require a return.');
-  if (String(booking.renter) !== req.user.id) throw httpError(403, 'Only the renter can request a return handoff.');
-  const canStartReturn = ['active', 'overdue'].includes(booking.status);
-  const canRenewReturn = booking.status === 'return_requested' && booking.otpExpiresAt && booking.otpExpiresAt < new Date();
-  if (!canStartReturn && !canRenewReturn) throw httpError(409, 'This booking cannot be returned in its current state.');
-  if (!booking.returnEvidence?.urls?.length) throw httpError(409, 'Upload at least one return condition photo before requesting return.');
+  if (String(booking.renter) !== req.user.id) throw httpError(403, 'Only the renter can request a return OTP.');
+  if (!['active', 'overdue', 'return_requested'].includes(booking.status)) throw httpError(409, 'This booking cannot be returned in its current state.');
+  if (!booking.returnEvidence?.urls?.length) throw httpError(409, 'Owner must upload return condition photos before the return OTP is generated.');
   const returnOtp = createOtp();
   const updated = await Booking.findOneAndUpdate(
     {
       _id: booking.id,
       renter: req.user.id,
-      $or: [{ status: { $in: ['active', 'overdue'] } }, { status: 'return_requested', otpExpiresAt: { $lt: new Date() } }]
+      status: { $in: ['active', 'overdue', 'return_requested'] }
     },
     { $set: { status: 'return_requested', returnOtpHash: hashOtp(returnOtp), otpExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) } },
     { new: true, runValidators: true }
   );
   if (!updated) throw httpError(409, 'This booking cannot be returned in its current state.');
-  await notifyUser(booking.owner, { type: 'booking', title: 'Return handoff requested', message: 'The renter is ready to return your item. Ask them for their return code.', href: '/dashboard#bookings' });
   await notifyUser(req.user.id, {
     type: 'booking',
-    title: 'Return code generated',
-    message: `Your return verification code is ${returnOtp}. Show it to the owner at handoff.`,
+    title: 'Return verification OTP',
+    message: `Your return verification code is ${returnOtp}. Enter this OTP in your dashboard to complete return verification.`,
     href: '/dashboard#bookings',
     meta: { otp: returnOtp, otpLabel: 'Return Verification OTP' }
   });
-  res.json({ message: 'Return handoff requested.', returnOtp });
+  emitBookingUpdate(updated, 'return:otp_sent');
+  res.json({ message: 'Return verification OTP sent to your email.', booking: updated });
 }));
 
-router.post('/:id/return', requireAuth, otpLimiter, asyncHandler(async (req, res) => {
-  const { otp, note = '', inspectionOutcome = 'no_issue', damageNote = '' } = z.object({
-    otp: z.string().regex(/^\d{6}$/),
-    note: z.string().max(1000).optional().default(''),
-    inspectionOutcome: z.enum(['no_issue', 'damage_reported']).optional().default('no_issue'),
+router.patch('/:id/return-inspection', requireAuth, asyncHandler(async (req, res) => {
+  const { inspectionOutcome, damageNote = '' } = z.object({
+    inspectionOutcome: z.enum(['no_issue', 'damage_reported']),
     damageNote: z.string().trim().max(3000).optional().default('')
   }).parse(req.body);
   if (inspectionOutcome === 'damage_reported' && damageNote.length < 20) {
     throw httpError(400, 'Describe the damage or issue in at least 20 characters.');
   }
+  const booking = await Booking.findById(req.params.id);
+  if (!booking) throw httpError(404, 'Booking not found.');
+  if (booking.orderType === 'buy') throw httpError(409, 'Purchased items do not have return inspections.');
+  if (String(booking.owner) !== req.user.id) throw httpError(403, 'Only the owner can record the return inspection.');
+  if (!['active', 'overdue', 'return_requested'].includes(booking.status)) {
+    throw httpError(409, 'Return inspection can only be updated before return completion.');
+  }
+  booking.returnInspection = {
+    outcome: inspectionOutcome,
+    note: inspectionOutcome === 'damage_reported' ? damageNote : (damageNote || 'Returned in good condition — no issues reported.'),
+    checkedAt: new Date()
+  };
+  await booking.save();
+  emitBookingUpdate(booking, 'return:inspection_updated');
+  res.json({ booking });
+}));
+
+router.post('/:id/return', requireAuth, otpLimiter, asyncHandler(async (req, res) => {
+  const { otp } = z.object({ otp: z.string().regex(/^\d{6}$/) }).parse(req.body);
   const booking = await Booking.findById(req.params.id).select('+returnOtpHash +otpExpiresAt');
   if (!booking) throw httpError(404, 'Booking not found.');
-  if (String(booking.owner) !== req.user.id) throw httpError(403, 'Only the listing owner can verify return.');
-  if (booking.status !== 'return_requested' || !booking.returnOtpHash) throw httpError(409, 'A return handoff has not been requested.');
-  if (!booking.returnEvidence?.urls?.length) throw httpError(409, 'A return condition photo is required before verifying return.');
-  if (!booking.otpExpiresAt || booking.otpExpiresAt < new Date()) throw httpError(400, 'The return code has expired. Request a new handoff code.');
+  if (String(booking.renter) !== req.user.id) throw httpError(403, 'Only the renter can verify return with the OTP.');
+  if (booking.status !== 'return_requested' || !booking.returnOtpHash) throw httpError(409, 'Return verification is not ready yet. Owner must upload return photos first.');
+  if (!booking.returnEvidence?.urls?.length) throw httpError(409, 'Owner must upload return condition photos before verifying return.');
+  if (!booking.otpExpiresAt || booking.otpExpiresAt < new Date()) throw httpError(400, 'The return code has expired. Request a new code.');
   if (!matchesOtp(booking.returnOtpHash, otp)) throw httpError(400, 'Return code is incorrect.');
+
   const returnedAt = new Date();
+  const inspectionOutcome = booking.returnInspection?.outcome || 'no_issue';
   const hasDamage = inspectionOutcome === 'damage_reported';
 
   if (!hasDamage) {
     const set = {
-      status: 'completed',
+      status: 'returned',
       actualReturnedAt: returnedAt,
       returnInspection: {
         outcome: 'no_issue',
-        note: note || 'Returned in good condition — no issues reported.',
-        checkedAt: returnedAt
+        note: booking.returnInspection?.note || 'Returned in good condition — no issues reported.',
+        checkedAt: booking.returnInspection?.checkedAt || returnedAt
       },
       depositSettlement: {
         amountToOwner: 0,
         amountToRenter: booking.payment.depositAmount,
-        note: 'Deposit returned after verified handoff with no issues.',
+        note: 'Deposit returned after verified return with no issues.',
         settledAt: returnedAt
       },
-      'payment.status': 'settled',
-      returnEvidence: { note, submittedAt: returnedAt, urls: booking.returnEvidence?.urls || [] }
+      'payment.status': 'settled'
     };
     if (booking.recoveryCase?.openedAt) {
       set['recoveryCase.status'] = 'resolved';
-      set['recoveryCase.resolution'] = 'Item returned and handoff verified.';
+      set['recoveryCase.resolution'] = 'Item returned and OTP verified.';
     }
     const updated = await Booking.findOneAndUpdate(
-      { _id: booking.id, owner: req.user.id, status: 'return_requested', returnOtpHash: booking.returnOtpHash, otpExpiresAt: { $gte: returnedAt } },
+      { _id: booking.id, renter: req.user.id, status: 'return_requested', returnOtpHash: booking.returnOtpHash, otpExpiresAt: { $gte: returnedAt } },
       { $set: set, $unset: { returnOtpHash: 1, otpExpiresAt: 1 } },
       { new: true, runValidators: true }
     );
     if (!updated) throw httpError(409, 'Return has already been verified or the code expired.');
-    await notifyUser(booking.renter, { type: 'booking', title: 'Rental complete', message: 'Return verified with no issues and your refundable deposit has been released.', href: '/dashboard' });
+    await Promise.all([
+      notifyUser(booking.renter, { type: 'booking', title: 'Return verified — item returned', message: 'Return verification is complete and your refundable deposit has been released.', href: '/dashboard#bookings' }),
+      notifyUser(booking.owner, { type: 'booking', title: 'Return verified — item returned', message: 'The renter verified return with the OTP. Booking is marked RETURNED.', href: '/dashboard#bookings' })
+    ]);
+    emitBookingUpdate(updated, 'return:verified');
     return res.json({ booking: updated });
   }
 
+  const damageNote = booking.returnInspection?.note || 'Owner reported damage during return inspection.';
   const session = await mongoose.startSession();
   let updated;
   let dispute;
@@ -414,7 +447,7 @@ router.post('/:id/return', requireAuth, otpLimiter, asyncHandler(async (req, res
     await session.withTransaction(async () => {
       const current = await Booking.findOne({
         _id: booking.id,
-        owner: req.user.id,
+        renter: req.user.id,
         status: 'return_requested',
         returnOtpHash: booking.returnOtpHash,
         otpExpiresAt: { $gte: returnedAt }
@@ -422,15 +455,13 @@ router.post('/:id/return', requireAuth, otpLimiter, asyncHandler(async (req, res
       if (!current) throw httpError(409, 'Return has already been verified or the code expired.');
       [dispute] = await Dispute.create([{
         booking: current.id,
-        openedBy: req.user.id,
+        openedBy: current.owner,
         reason: damageNote,
         evidenceUrls: current.returnEvidence?.urls || []
       }], { session });
       current.status = 'disputed';
       current.actualReturnedAt = returnedAt;
       current.disputeId = dispute.id;
-      current.returnInspection = { outcome: 'damage_reported', note: damageNote, checkedAt: returnedAt };
-      current.returnEvidence = { note: damageNote, submittedAt: returnedAt, urls: current.returnEvidence?.urls || [] };
       current.returnOtpHash = undefined;
       current.otpExpiresAt = undefined;
       if (current.recoveryCase?.openedAt) {
@@ -442,24 +473,78 @@ router.post('/:id/return', requireAuth, otpLimiter, asyncHandler(async (req, res
   } finally {
     await session.endSession();
   }
-  await notifyUser(booking.renter, { type: 'dispute', title: 'Return inspected — issue reported', message: 'The owner reported an issue on return. An administrator will review the photos and settle the deposit.', href: '/dashboard' });
+  await Promise.all([
+    notifyUser(booking.renter, { type: 'dispute', title: 'Return verified — damage complaint opened', message: 'Return was verified, and the owner damage report is queued for admin deposit settlement.', href: '/dashboard#bookings' }),
+    notifyUser(booking.owner, { type: 'dispute', title: 'Return verified — dispute opened', message: 'Return OTP verified and your damage complaint is queued for admin review.', href: '/dashboard#bookings' })
+  ]);
+  emitBookingUpdate(updated, 'return:disputed');
   res.json({ booking: updated, dispute });
 }));
 
 router.post('/:id/evidence/:phase', requireAuth, upload.single('image'), asyncHandler(async (req, res) => {
   const phase = z.enum(['pickup', 'return']).parse(req.params.phase);
   if (!req.file) throw httpError(400, 'An evidence image is required.');
-  const booking = await Booking.findById(req.params.id);
+  const booking = await Booking.findById(req.params.id).select('+pickupOtpHash +returnOtpHash +otpExpiresAt');
   if (!booking) throw httpError(404, 'Booking not found.');
-  if (![String(booking.renter), String(booking.owner)].includes(req.user.id)) throw httpError(403, 'This booking is private.');
-  if (phase === 'pickup' && !['confirmed', 'active'].includes(booking.status)) throw httpError(409, 'Pickup evidence is only available during handoff.');
-  if (phase === 'return' && !['active', 'return_requested', 'completed', 'overdue'].includes(booking.status)) throw httpError(409, 'Return evidence is only available during return handoff.');
+  if (String(booking.owner) !== req.user.id) {
+    throw httpError(403, `Only the owner can upload ${phase} condition photos.`);
+  }
+  if (phase === 'pickup' && booking.status !== 'confirmed') {
+    throw httpError(409, 'Pickup photos can only be uploaded once payment is confirmed and before handoff.');
+  }
+  if (phase === 'return') {
+    if (booking.orderType === 'buy') throw httpError(409, 'Purchased items do not require return photos.');
+    if (!['active', 'overdue', 'return_requested'].includes(booking.status)) {
+      throw httpError(409, 'Return photos can only be uploaded while the rental is active or awaiting return.');
+    }
+  }
+
   const image = await uploadImage(req.file.buffer, { folder: 'evidence', privateFile: true });
   const record = phase === 'pickup' ? booking.pickupEvidence : booking.returnEvidence;
   record.urls.push(image.url);
   record.submittedAt = new Date();
-  await booking.save();
-  res.status(201).json({ message: 'Private evidence uploaded.', url: image.url });
+
+  let generatedOtp = null;
+  if (phase === 'pickup') {
+    if (!booking.pickupOtpHash || !booking.otpExpiresAt || booking.otpExpiresAt < new Date()) {
+      generatedOtp = createOtp();
+      booking.pickupOtpHash = hashOtp(generatedOtp);
+      booking.otpExpiresAt = new Date(Math.max(Date.now(), booking.startAt.getTime()) + 24 * 60 * 60 * 1000);
+    }
+    await booking.save();
+    if (generatedOtp) {
+      await notifyUser(booking.renter, {
+        type: 'booking',
+        title: 'Pickup photos uploaded — verify with OTP',
+        message: `The owner uploaded pickup photos. Inspect the item and enter OTP ${generatedOtp} in your dashboard to confirm pickup.`,
+        href: '/dashboard#bookings',
+        meta: { otp: generatedOtp, otpLabel: 'Pickup Verification OTP' }
+      });
+    }
+    emitBookingUpdate(booking, 'pickup:photos_uploaded');
+  } else {
+    if (['active', 'overdue'].includes(booking.status)) {
+      booking.status = 'return_requested';
+    }
+    if (!booking.returnOtpHash || !booking.otpExpiresAt || booking.otpExpiresAt < new Date()) {
+      generatedOtp = createOtp();
+      booking.returnOtpHash = hashOtp(generatedOtp);
+      booking.otpExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    }
+    await booking.save();
+    if (generatedOtp) {
+      await notifyUser(booking.renter, {
+        type: 'booking',
+        title: 'Return photos uploaded — verify return OTP',
+        message: `The owner uploaded return photos. Enter OTP ${generatedOtp} in your dashboard to complete return verification.`,
+        href: '/dashboard#bookings',
+        meta: { otp: generatedOtp, otpLabel: 'Return Verification OTP' }
+      });
+    }
+    emitBookingUpdate(booking, 'return:photos_uploaded');
+  }
+
+  res.status(201).json({ message: `Owner ${phase} photo uploaded.`, url: image.url, booking });
 }));
 
 router.post('/:id/disputes', requireAuth, asyncHandler(async (req, res) => {
@@ -470,14 +555,14 @@ router.post('/:id/disputes', requireAuth, asyncHandler(async (req, res) => {
   const booking = await Booking.findById(req.params.id);
   if (!booking) throw httpError(404, 'Booking not found.');
   if (![String(booking.renter), String(booking.owner)].includes(req.user.id)) throw httpError(403, 'This booking is private.');
-  if (!['active', 'return_requested', 'overdue', 'completed'].includes(booking.status)) throw httpError(409, 'This booking cannot be disputed in its current state.');
+  if (!['active', 'return_requested', 'overdue', 'returned', 'completed'].includes(booking.status)) throw httpError(409, 'This booking cannot be disputed in its current state.');
   if (booking.disputeId) throw httpError(409, 'A dispute has already been opened.');
   const session = await mongoose.startSession();
   let dispute;
   try {
     await session.withTransaction(async () => {
       const currentBooking = await Booking.findById(booking.id).session(session);
-      if (!currentBooking || currentBooking.disputeId || !['active', 'return_requested', 'overdue', 'completed'].includes(currentBooking.status)) {
+      if (!currentBooking || currentBooking.disputeId || !['active', 'return_requested', 'overdue', 'returned', 'completed'].includes(currentBooking.status)) {
         throw httpError(409, 'This booking has already changed and cannot be disputed.');
       }
       [dispute] = await Dispute.create([{ booking: currentBooking.id, openedBy: req.user.id, reason, evidenceUrls }], { session });
@@ -489,7 +574,8 @@ router.post('/:id/disputes', requireAuth, asyncHandler(async (req, res) => {
     await session.endSession();
   }
   const otherParty = String(booking.renter) === req.user.id ? booking.owner : booking.renter;
-  await notifyUser(otherParty, { type: 'dispute', title: 'A rental dispute was opened', message: 'An administrator will review the case and evidence.', href: '/dashboard' });
+  await notifyUser(otherParty, { type: 'dispute', title: 'A rental dispute was opened', message: 'An administrator will review the case and evidence.', href: '/dashboard#bookings' });
+  emitBookingUpdate(booking, 'dispute:opened');
   res.status(201).json({ dispute });
 }));
 
@@ -498,7 +584,7 @@ router.post('/:id/reviews', requireAuth, asyncHandler(async (req, res) => {
   const booking = await Booking.findById(req.params.id);
   if (!booking) throw httpError(404, 'Booking not found.');
   if (String(booking.renter) !== req.user.id) throw httpError(403, 'Only the renter can review this rental.');
-  if (booking.status !== 'completed') throw httpError(409, 'Reviews are available after a verified completed rental.');
+  if (!['returned', 'completed'].includes(booking.status)) throw httpError(409, 'Reviews are available after a verified completed rental.');
   const review = await Review.create({ booking: booking.id, listing: booking.listing, renter: req.user.id, rating, comment });
   const stats = await Review.aggregate([{ $match: { listing: booking.listing } }, { $group: { _id: '$listing', average: { $avg: '$rating' }, count: { $sum: 1 } } }]);
   await Listing.updateOne({ _id: booking.listing }, { $set: { averageRating: stats[0]?.average || 0, reviewCount: stats[0]?.count || 0 } });

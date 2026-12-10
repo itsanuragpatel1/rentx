@@ -112,7 +112,8 @@ router.post('/otp/login', asyncHandler(async (req, res) => {
   const email = emailSchema.parse(req.body.email);
   const user = await User.findOne({ email, emailVerifiedAt: { $exists: true }, disabledAt: null }).select('+otpHash +otpExpiresAt');
   if (!user) return res.json({ message: 'If that account is eligible, a sign-in code has been sent.' });
-  const code = await sendOtp(user, 'login');, ...(env.NODE_ENV === 'development' ? { developmentOtp: code } : {}) });
+  const code = await sendOtp(user, 'login');
+  res.json({ message: 'If that account is eligible, a sign-in code has been sent.', ...(env.NODE_ENV === 'development' ? { developmentOtp: code } : {}) });
 }));
 
 router.post('/otp/login/verify', asyncHandler(async (req, res) => {

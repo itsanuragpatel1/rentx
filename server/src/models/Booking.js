@@ -15,7 +15,7 @@ const bookingSchema = new mongoose.Schema({
   orderType: { type: String, enum: ['rent', 'buy'], default: 'rent', index: true },
   status: {
     type: String,
-    enum: ['requested', 'approved', 'confirmed', 'active', 'return_requested', 'completed', 'overdue', 'cancelled', 'disputed'],
+    enum: ['requested', 'approved', 'confirmed', 'active', 'return_requested', 'returned', 'completed', 'overdue', 'cancelled', 'disputed'],
     default: 'requested',
     index: true
   },

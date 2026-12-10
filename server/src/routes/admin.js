@@ -13,6 +13,7 @@ import { asyncHandler } from '../middleware/asyncHandler.js';
 import { httpError } from '../middleware/errors.js';
 import { formatINR } from '../services/emailTemplates.js';
 import { notifyUser } from '../services/notifications.js';
+import { emitBookingUpdate } from '../services/realtime.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('admin'));
@@ -26,7 +27,7 @@ router.get('/metrics', asyncHandler(async (_req, res) => {
     Dispute.countDocuments({ status: { $in: ['open', 'reviewing'] } }),
     SupportTicket.countDocuments({ status: { $ne: 'resolved' } }),
     Booking.countDocuments({ 'recoveryCase.status': 'open' }),
-    Booking.countDocuments({ 'fulfillment.mode': 'delivery', status: { $nin: ['cancelled', 'completed'] } }),
+    Booking.countDocuments({ 'fulfillment.mode': 'delivery', status: { $nin: ['cancelled', 'returned', 'completed'] } }),
     Booking.aggregate([{ $match: { 'payment.status': { $in: ['paid', 'settled'] } } }, { $group: { _id: null, amount: { $sum: { $add: ['$payment.amount', '$payment.depositAmount'] } } } }])
   ]);
   res.json({ metrics: { users, listings, bookings, pendingListings, openDisputes, openTickets, openRecovery, activeDeliveries, simulatedPaymentVolume: revenue[0]?.amount || 0 } });
@@ -148,6 +149,7 @@ router.patch('/disputes/:id', asyncHandler(async (req, res) => {
     notifyUser(booking.renter, { type: 'dispute', title: 'Dispute resolved', message: resolution, href: '/dashboard#bookings', meta: { details: disputeDetails } }),
     notifyUser(booking.owner, { type: 'dispute', title: 'Dispute resolved', message: resolution, href: '/dashboard#bookings', meta: { details: disputeDetails } })
   ]);
+  emitBookingUpdate(booking, 'dispute:resolved');
   res.json({ dispute, booking });
 }));
 
@@ -204,6 +206,7 @@ router.patch('/deliveries/:id', asyncHandler(async (req, res) => {
       meta: { details: deliveryDetails }
     })
   ]);
+  emitBookingUpdate(booking, 'delivery:updated');
   res.json({ booking });
 }));
 
