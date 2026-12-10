@@ -526,8 +526,11 @@ router.post('/:id/evidence/:phase', requireAuth, upload.single('image'), asyncHa
     }
   }
 
-  const image = await uploadImage(req.file.buffer, { folder: 'evidence', privateFile: true });
   const record = phase === 'pickup' ? booking.pickupEvidence : booking.returnEvidence;
+  if ((record.urls?.length || 0) >= 8) {
+    throw httpError(409, `Maximum of 8 ${phase} photos allowed per booking.`);
+  }
+  const image = await uploadImage(req.file.buffer, { folder: 'evidence', privateFile: true });
   record.urls.push(image.url);
   record.submittedAt = new Date();
 

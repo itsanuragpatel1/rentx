@@ -49,7 +49,19 @@ export default function OrderTimelineModal({
   const [reviewRating, setReviewRating] = useState('5');
   const [reviewText, setReviewText] = useState('');
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [uploadingPhase, setUploadingPhase] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const handleEvidenceSelect = async (phase, fileList, existingCount) => {
+    const selected = Array.from(fileList || []);
+    if (!selected.length) return;
+    setUploadingPhase(phase);
+    try {
+      await uploadEvidence(booking._id, phase, selected, existingCount);
+    } finally {
+      setUploadingPhase('');
+    }
+  };
 
   const copyOtp = async (code, label) => {
     if (!code) return;
@@ -225,19 +237,31 @@ export default function OrderTimelineModal({
                 <div className="timeline-step-panel">
                   {isOwner ? (
                     <>
-                      <label className="button button-dark button-small">
-                        <Camera size={15} /> {pickupPhotos.length ? 'Add another pickup photo' : 'Upload pickup photos (Step 1)'}
-                        <input
-                          hidden
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp"
-                          onChange={(event) => {
-                            const file = event.target.files[0];
-                            if (file) uploadEvidence(booking._id, 'pickup', file);
-                            event.target.value = '';
-                          }}
-                        />
-                      </label>
+                      {pickupPhotos.length < 8 ? (
+                        <label className="button button-dark button-small">
+                          <Camera size={15} />
+                          {uploadingPhase === 'pickup'
+                            ? 'Uploading photo(s)…'
+                            : pickupPhotos.length
+                              ? `Add another pickup photo (${pickupPhotos.length}/8)`
+                              : 'Upload pickup photos (Step 1)'}
+                          <input
+                            hidden
+                            type="file"
+                            multiple
+                            disabled={busy || uploadingPhase === 'pickup'}
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={(event) => {
+                              handleEvidenceSelect('pickup', event.target.files, pickupPhotos.length);
+                              event.target.value = '';
+                            }}
+                          />
+                        </label>
+                      ) : (
+                        <small className="role-step-ready">
+                          <Check size={14} /> Maximum 8 pickup photos uploaded.
+                        </small>
+                      )}
 
                       <div className={`otp-verify-panel ${pickupOtpReady ? '' : 'locked'}`}>
                         {!pickupOtpReady ? (
@@ -471,19 +495,31 @@ export default function OrderTimelineModal({
                       </>
                     ) : (
                       <>
-                        <label className="button button-dark button-small">
-                          <Camera size={15} /> {returnPhotos.length ? 'Add another return photo' : 'Upload return photos (Step 1)'}
-                          <input
-                            hidden
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp"
-                            onChange={(event) => {
-                              const file = event.target.files[0];
-                              if (file) uploadEvidence(booking._id, 'return', file);
-                              event.target.value = '';
-                            }}
-                          />
-                        </label>
+                        {returnPhotos.length < 8 ? (
+                          <label className="button button-dark button-small">
+                            <Camera size={15} />
+                            {uploadingPhase === 'return'
+                              ? 'Uploading photo(s)…'
+                              : returnPhotos.length
+                                ? `Add another return photo (${returnPhotos.length}/8)`
+                                : 'Upload return photos (Step 1)'}
+                            <input
+                              hidden
+                              type="file"
+                              multiple
+                              disabled={busy || uploadingPhase === 'return'}
+                              accept="image/jpeg,image/png,image/webp"
+                              onChange={(event) => {
+                                handleEvidenceSelect('return', event.target.files, returnPhotos.length);
+                                event.target.value = '';
+                              }}
+                            />
+                          </label>
+                        ) : (
+                          <small className="role-step-ready">
+                            <Check size={14} /> Maximum 8 return photos uploaded.
+                          </small>
+                        )}
 
                         <div className={`otp-verify-panel ${returnOtpReady ? '' : 'locked'}`}>
                           {!returnOtpReady ? (

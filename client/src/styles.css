@@ -397,7 +397,7 @@ h1 em, h2 em { font-family: var(--serif); font-style: italic; font-weight: 400; 
 .booking-row-compact { padding: 14px; }
 .booking-row-compact .booking-thumb { width: 60px; height: 56px; }
 .booking-row-compact .booking-row-title h3 { font-size: 15px; }
-.evidence-gallery { width: 100%; padding-top: 10px; display: flex; gap: 8px; }
+.evidence-gallery { width: 100%; padding-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
 .evidence-gallery a { position: relative; width: 60px; height: 52px; overflow: hidden; border-radius: 6px; background: #edf0e9; }
 .evidence-gallery img { width: 100%; height: 100%; object-fit: cover; }
 .evidence-gallery span { position: absolute; right: 2px; bottom: 2px; left: 2px; padding: 2px; border-radius: 3px; background: rgba(30, 34, 29, .72); color: white; text-align: center; font-size: 10px; text-transform: capitalize; }
@@ -954,6 +954,19 @@ h1 em, h2 em { font-family: var(--serif); font-style: italic; font-weight: 400; 
 .otp-display-card > div { display: grid; gap: 3px; }
 .otp-display-label { color: #545c50; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
 .otp-code-digits { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 26px; font-weight: 800; letter-spacing: .18em; color: var(--ink); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.listing-photos-section { margin-top: 16px; display: grid; gap: 10px; }
+.listing-photos-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
+.listing-photos-head small { color: #5b6357; font-size: 12px; }
+.listing-photos-section .listing-image-drop { margin-top: 0; }
+.listing-photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.listing-photo-tile { position: relative; aspect-ratio: 4 / 3; border: 1px solid #d9dfd2; border-radius: 9px; overflow: hidden; background: #edf0e9; }
+.listing-photo-tile img { width: 100%; height: 100%; object-fit: cover; }
+.listing-photo-badge { position: absolute; left: 6px; bottom: 6px; padding: 2px 7px; border-radius: 999px; background: rgba(30, 34, 29, .78); color: white; font-size: 10px; font-weight: 700; }
+.listing-photo-badge.new { background: #3d5912; color: var(--green); }
+.listing-photo-remove { position: absolute; top: 5px; right: 5px; width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(24, 28, 23, .78); color: white; cursor: pointer; }
+.listing-photo-remove:hover { background: #b43c28; }
+.listing-photo-add-tile { aspect-ratio: 4 / 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; border: 1px dashed #b4c29a; border-radius: 9px; background: #f8faf4; color: #475f1f; font-size: 12px; font-weight: 700; cursor: pointer; }
+.listing-photo-add-tile:hover { background: #eef4e2; border-color: #698530; }
 @media (max-width: 650px) {
   .booking-mode-grid, .inspection-options { grid-template-columns: 1fr; }
   .timeline-modal, .payment-modal { padding: 20px 16px; }

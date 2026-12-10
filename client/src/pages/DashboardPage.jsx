@@ -70,8 +70,11 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
   const [selectedBookingId, setSelectedBookingId] = useState(null);
   const [paymentBooking, setPaymentBooking] = useState(null);
   const [saving, setSaving] = useState(false);
+  const MAX_LISTING_PHOTOS = 8;
+  const MAX_EVIDENCE_PHOTOS = 8;
   const [listingForm, setListingForm] = useState(emptyListingForm);
   const [listingFiles, setListingFiles] = useState([]);
+  const [existingListingImages, setExistingListingImages] = useState([]);
   const [kycFile, setKycFile] = useState(null);
   const [supportForm, setSupportForm] = useState({ subject: '', message: '' });
 
@@ -107,6 +110,8 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
       setActiveTab('listings');
       setEditingListingId(null);
       setListingForm(emptyListingForm);
+      setListingFiles([]);
+      setExistingListingImages([]);
       setShowCreateForm(true);
       window.requestAnimationFrame(() => {
         document.getElementById('create-listing')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -123,6 +128,7 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
     setEditingListingId(null);
     setListingForm(emptyListingForm);
     setListingFiles([]);
+    setExistingListingImages([]);
     setShowCreateForm(true);
     navigate('/dashboard#list', { replace: true });
     window.requestAnimationFrame(() => {
@@ -145,6 +151,7 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
       city: listing.location?.city || '',
       address: listing.location?.address || ''
     });
+    setExistingListingImages(listing.images || []);
     setListingFiles([]);
     setShowCreateForm(true);
     window.requestAnimationFrame(() => {
@@ -172,7 +179,12 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
     event.preventDefault();
     setSaving(true);
     try {
-      const uploadedImages = await Promise.all(listingFiles.slice(0, 8).map(async (file) => (await uploadOne(file, '/uploads/listing', 'image')).data));
+      const slotsForNew = Math.max(0, MAX_LISTING_PHOTOS - existingListingImages.length);
+      const uploadedImages = await Promise.all(
+        listingFiles.slice(0, slotsForNew).map(async (file) => (await uploadOne(file, '/uploads/listing', 'image')).data)
+      );
+      const mergedImages = [...existingListingImages, ...uploadedImages].slice(0, MAX_LISTING_PHOTOS);
+
       const payload = {
         ...listingForm,
         pricePerDay: Number(listingForm.pricePerDay),
@@ -181,12 +193,19 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
         buyPrice: listingForm.allowBuy ? Number(listingForm.buyPrice) : undefined,
         bookingMode: listingForm.bookingMode
       };
-      if (uploadedImages.length > 0 || !editingListingId) {
-        payload.images = uploadedImages;
-      }
 
       if (editingListingId) {
         const existing = listings.find((item) => item._id === editingListingId);
+        const existingUrls = (existing?.images || []).map((img) => img.url);
+        const mergedUrls = mergedImages.map((img) => img.url);
+        const imagesUnchanged = uploadedImages.length === 0
+          && existingUrls.length === mergedUrls.length
+          && existingUrls.every((url, index) => url === mergedUrls[index]);
+
+        if (!imagesUnchanged) {
+          payload.images = mergedImages;
+        }
+
         const onlySettingsChanged = existing
           && existing.title === payload.title
           && existing.description === payload.description
@@ -195,7 +214,7 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
           && Number(existing.deposit) === payload.deposit
           && existing.location?.city === payload.city
           && existing.location?.address === payload.address
-          && uploadedImages.length === 0;
+          && imagesUnchanged;
         const patchBody = onlySettingsChanged
           ? { bookingMode: payload.bookingMode, allowBuy: payload.allowBuy, buyPrice: payload.buyPrice }
           : payload;
@@ -207,12 +226,14 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
             : 'Listing updated and sent for admin review.'
         });
       } else {
+        payload.images = mergedImages;
         await api.post('/listings', payload);
         setNotice({ type: 'success', message: 'Listing submitted for admin review.' });
       }
 
       setListingForm(emptyListingForm);
       setListingFiles([]);
+      setExistingListingImages([]);
       setEditingListingId(null);
       setShowCreateForm(false);
       setActiveTab('listings');
@@ -249,8 +270,32 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
     }
   };
 
-  const uploadEvidence = async (bookingId, phase, file) => {
-    await runAction(() => uploadOne(file, `/bookings/${bookingId}/evidence/${phase}`, 'image'), 'Condition evidence photo saved.');
+  const uploadEvidence = async (bookingId, phase, fileOrFiles, existingCount = 0) => {
+    const incoming = (Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles]).filter(Boolean);
+    if (!incoming.length) return false;
+    const remainingSlots = Math.max(0, MAX_EVIDENCE_PHOTOS - existingCount);
+    if (remainingSlots === 0) {
+      setNotice({ type: 'error', message: `Maximum ${MAX_EVIDENCE_PHOTOS} ${phase} photos allowed.` });
+      return false;
+    }
+    const batch = incoming.slice(0, remainingSlots);
+    try {
+      for (const file of batch) {
+        await uploadOne(file, `/bookings/${bookingId}/evidence/${phase}`, 'image');
+      }
+      const message = incoming.length > batch.length
+        ? `Uploaded ${batch.length} photo(s) (maximum ${MAX_EVIDENCE_PHOTOS} reached).`
+        : batch.length === 1
+          ? 'Condition evidence photo saved.'
+          : `${batch.length} condition evidence photos saved.`;
+      setNotice({ type: 'success', message });
+      invalidateDashboard();
+      return true;
+    } catch (error) {
+      setNotice({ type: 'error', message: getErrorMessage(error) });
+      invalidateDashboard();
+      return false;
+    }
   };
 
   const downloadReport = async (booking) => {
@@ -505,16 +550,21 @@ export default function DashboardPage({ user, notifications = [], onRefreshNotif
                   setForm={setListingForm}
                   files={listingFiles}
                   setFiles={setListingFiles}
+                  existingImages={existingListingImages}
+                  setExistingImages={setExistingListingImages}
                   verified={verified}
                   editing={Boolean(editingListingId)}
                   onCancelEdit={() => {
                     setEditingListingId(null);
                     setListingForm(emptyListingForm);
+                    setListingFiles([]);
+                    setExistingListingImages([]);
                     setShowCreateForm(false);
                   }}
                   onSubmit={saveListing}
                   saving={saving}
                   onGoVerify={() => setActiveTab('account')}
+                  setNotice={setNotice}
                 />
               )}
 
@@ -916,8 +966,75 @@ function BookingCard({ booking, user, runAction, downloadReport, onOpenTimeline,
   );
 }
 
-function ListingForm({ form, setForm, files, setFiles, verified, editing, onCancelEdit, onSubmit, saving, onGoVerify }) {
+function FilePhotoPreview({ file, onRemove }) {
+  const [previewUrl, setPreviewUrl] = useState('');
+
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(file);
+    setPreviewUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file]);
+
+  return (
+    <div className="listing-photo-tile">
+      {previewUrl && <img src={previewUrl} alt={file.name} />}
+      <span className="listing-photo-badge new">New</span>
+      <button
+        type="button"
+        className="listing-photo-remove"
+        onClick={onRemove}
+        aria-label={`Remove ${file.name}`}
+      >
+        <X size={13} />
+      </button>
+    </div>
+  );
+}
+
+function ListingForm({
+  form,
+  setForm,
+  files,
+  setFiles,
+  existingImages = [],
+  setExistingImages,
+  verified,
+  editing,
+  onCancelEdit,
+  onSubmit,
+  saving,
+  onGoVerify,
+  setNotice
+}) {
+  const MAX_PHOTOS = 8;
+  const totalPhotos = existingImages.length + files.length;
+  const remainingSlots = Math.max(0, MAX_PHOTOS - totalPhotos);
   const update = (key) => (event) => setForm((value) => ({ ...value, [key]: event.target.value }));
+
+  const handleAddPhotos = (event) => {
+    const picked = Array.from(event.target.files || []);
+    event.target.value = '';
+    if (!picked.length) return;
+    if (remainingSlots <= 0) {
+      setNotice?.({ type: 'error', message: `Up to ${MAX_PHOTOS} photos are allowed. Remove a photo first to add another.` });
+      return;
+    }
+    const existingKeys = new Set(files.map((item) => `${item.name}:${item.size}:${item.lastModified}`));
+    const uniquePicked = picked.filter((item) => !existingKeys.has(`${item.name}:${item.size}:${item.lastModified}`));
+    const accepted = uniquePicked.slice(0, remainingSlots);
+    if (accepted.length < picked.length) {
+      setNotice?.({
+        type: 'error',
+        message: accepted.length
+          ? `Added ${accepted.length} photo(s). Duplicate files are skipped and up to ${MAX_PHOTOS} photos are supported.`
+          : `No new photos added (duplicate file or ${MAX_PHOTOS}-photo limit reached).`
+      });
+    }
+    if (accepted.length) {
+      setFiles((prev) => [...prev, ...accepted].slice(0, Math.max(0, MAX_PHOTOS - existingImages.length)));
+    }
+  };
+
   return (
     <form id="create-listing" className="listing-create-form" onSubmit={onSubmit}>
       <div className="form-section-head">
@@ -1041,17 +1158,57 @@ function ListingForm({ form, setForm, files, setFiles, verified, editing, onCanc
         </label>
       </div>
 
-      <label className="file-drop listing-image-drop">
-        <ImagePlus size={19} />
-        <span>
-          {files.length
-            ? `${files.length} photo${files.length === 1 ? '' : 's'} selected`
-            : editing
-              ? 'Upload new photos (optional — leave empty to keep existing photos)'
-              : 'Upload up to 8 product photos (JPEG, PNG, or WebP)'}
-        </span>
-        <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => setFiles(Array.from(event.target.files || []).slice(0, 8))} />
-      </label>
+      <div className="listing-photos-section">
+        <div className="listing-photos-head">
+          <span className="field-label-title">Product photos ({totalPhotos}/{MAX_PHOTOS})</span>
+          <small>Select multiple at once or add photos one by one without replacing previous ones.</small>
+        </div>
+
+        {remainingSlots > 0 && (
+          <label className="file-drop listing-image-drop">
+            <ImagePlus size={19} />
+            <span>
+              {totalPhotos > 0
+                ? `Add another photo (${remainingSlots} slot${remainingSlots === 1 ? '' : 's'} left)`
+                : 'Upload up to 8 product photos (JPEG, PNG, or WebP)'}
+            </span>
+            <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={handleAddPhotos} />
+          </label>
+        )}
+
+        {totalPhotos > 0 && (
+          <div className="listing-photo-grid">
+            {existingImages.map((image, index) => (
+              <div key={`${image.url}-${index}`} className="listing-photo-tile">
+                <img src={image.url} alt={`Listing photo ${index + 1}`} />
+                <span className="listing-photo-badge">Saved</span>
+                <button
+                  type="button"
+                  className="listing-photo-remove"
+                  onClick={() => setExistingImages((prev) => prev.filter((_, idx) => idx !== index))}
+                  aria-label={`Remove saved photo ${index + 1}`}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            ))}
+            {files.map((file, index) => (
+              <FilePhotoPreview
+                key={`${file.name}-${file.size}-${file.lastModified}-${index}`}
+                file={file}
+                onRemove={() => setFiles((prev) => prev.filter((_, idx) => idx !== index))}
+              />
+            ))}
+            {remainingSlots > 0 && (
+              <label className="listing-photo-add-tile">
+                <Plus size={18} />
+                <span>Add photo</span>
+                <input hidden type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={handleAddPhotos} />
+              </label>
+            )}
+          </div>
+        )}
+      </div>
 
       <div className="form-submit-row">
         <p>{editing ? 'Booking mode and Buy Now updates apply immediately on approved listings.' : 'Listings are reviewed by an administrator before appearing in public search.'}</p>
