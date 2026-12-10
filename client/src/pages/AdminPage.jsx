@@ -1,68 +1,133 @@
-import { AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowRight, BadgeCheck, ClipboardCheck, FileText, Gavel, HeartHandshake, LifeBuoy, ListChecks, LockKeyhole, LogOut, MapPin, ShieldCheck, Truck, Users, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import {
+  AlertTriangle, ArrowLeft, ArrowUpRight, Calendar, CheckCircle2,
+  ChevronRight, ExternalLink, FileText, Gavel, HelpCircle,
+  LayoutDashboard, Lock, LogOut, MapPin, PackageCheck, RefreshCw,
+  ShieldCheck, Sparkles, Truck, UserCheck, Users, Wallet, X, XCircle
+} from 'lucide-react';
 import { adminApi, getErrorMessage } from '../api.js';
-import Loading from '../components/Loading.jsx';
 import { money } from '../format.js';
+import Loading from '../components/Loading.jsx';
 
-const date = (value) => new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-const emptyData = { metrics: {}, listings: [], applicants: [], disputes: [], recovery: [], deliveries: [], tickets: [] };
-const trackingStatuses = [
-  ['pending_dispatch', 'Pending dispatch'],
-  ['pickup_scheduled', 'Pickup scheduled'],
-  ['out_for_delivery', 'Out for delivery'],
-  ['delivered', 'Delivered'],
-  ['return_pickup_scheduled', 'Return pickup scheduled'],
-  ['returned', 'Returned']
+const TABS = [
+  { key: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { key: 'listings', label: 'Listings', icon: PackageCheck },
+  { key: 'identity', label: 'Identity (KYC)', icon: UserCheck },
+  { key: 'deliveries', label: 'Deliveries', icon: Truck },
+  { key: 'disputes', label: 'Disputes', icon: Gavel },
+  { key: 'recovery', label: 'Recovery', icon: AlertTriangle },
+  { key: 'support', label: 'Support', icon: HelpCircle }
 ];
 
+const TRACKING_STATUS_OPTIONS = [
+  { value: 'pending_dispatch', label: 'Pending dispatch' },
+  { value: 'pickup_scheduled', label: 'Pickup scheduled' },
+  { value: 'out_for_delivery', label: 'Out for delivery' },
+  { value: 'delivered', label: 'Delivered' },
+  { value: 'return_pickup_scheduled', label: 'Return pickup scheduled' },
+  { value: 'returned', label: 'Returned to owner' }
+];
+
+const formatShortDate = (value) => {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+};
+
+const formatDateTime = (value) => {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+};
+
+const formatStatusLabel = (status) => String(status || 'unknown').replaceAll('_', ' ');
+
 export default function AdminPage({ setNotice }) {
-  const [adminUser, setAdminUser] = useState(() => {
+  const [admin, setAdmin] = useState(() => {
     try {
-      const stored = JSON.parse(localStorage.getItem('rental_admin_user') || 'null');
-      return stored?.roles?.includes('admin') ? stored : null;
-    } catch { return null; }
+      const saved = JSON.parse(localStorage.getItem('rental_admin_user') || 'null');
+      return saved?.roles?.includes('admin') ? saved : null;
+    } catch {
+      return null;
+    }
   });
   const [authChecking, setAuthChecking] = useState(Boolean(localStorage.getItem('rental_admin_token')));
   const [tab, setTab] = useState('overview');
-  const [data, setData] = useState(emptyData);
   const [loading, setLoading] = useState(false);
-  const [working, setWorking] = useState({});
-  const [trackingDrafts, setTrackingDrafts] = useState({});
+  const [refreshing, setRefreshing] = useState(false);
+  const [busyId, setBusyId] = useState('');
 
-  const clearAdminSession = useCallback((message) => {
+  const [metrics, setMetrics] = useState(null);
+  const [listings, setListings] = useState([]);
+  const [applicants, setApplicants] = useState([]);
+  const [disputes, setDisputes] = useState([]);
+  const [recovery, setRecovery] = useState([]);
+  const [deliveries, setDeliveries] = useState([]);
+  const [support, setSupport] = useState([]);
+  const [deliveryEdits, setDeliveryEdits] = useState({});
+  const [actionModal, setActionModal] = useState(null);
+
+  const handleAdminSignOut = useCallback((silent = false) => {
     localStorage.removeItem('rental_admin_token');
     localStorage.removeItem('rental_admin_user');
-    setAdminUser(null);
-    setData(emptyData);
-    setTab('overview');
-    if (message) setNotice({ type: 'info', message });
+    setAdmin(null);
+    setMetrics(null);
+    setListings([]);
+    setApplicants([]);
+    setDisputes([]);
+    setRecovery([]);
+    setDeliveries([]);
+    setSupport([]);
+    setDeliveryEdits({});
+    setActionModal(null);
+    if (!silent) setNotice({ type: 'success', message: 'Signed out of the Admin Console.' });
   }, [setNotice]);
 
   useEffect(() => {
-    const onUnauthorized = () => clearAdminSession('Admin session expired. Please sign in again.');
-    window.addEventListener('rental:admin-unauthorized', onUnauthorized);
-    return () => window.removeEventListener('rental:admin-unauthorized', onUnauthorized);
-  }, [clearAdminSession]);
+    if (!localStorage.getItem('rental_admin_token')) {
+      setAuthChecking(false);
+      return;
+    }
+    adminApi.get('/auth/me')
+      .then(({ data }) => {
+        if (!data.user?.roles?.includes('admin')) {
+          handleAdminSignOut(true);
+          return;
+        }
+        localStorage.setItem('rental_admin_user', JSON.stringify(data.user));
+        setAdmin(data.user);
+      })
+      .catch(() => {
+        handleAdminSignOut(true);
+      })
+      .finally(() => setAuthChecking(false));
+  }, [handleAdminSignOut]);
 
   useEffect(() => {
-    if (!localStorage.getItem('rental_admin_token')) { setAuthChecking(false); return; }
-    adminApi.get('/auth/me').then(({ data: me }) => {
-      if (!me.user?.roles?.includes('admin')) throw new Error('Administrator privileges required.');
-      localStorage.setItem('rental_admin_user', JSON.stringify(me.user));
-      setAdminUser(me.user);
-    }).catch(() => {
-      localStorage.removeItem('rental_admin_token');
-      localStorage.removeItem('rental_admin_user');
-      setAdminUser(null);
-    }).finally(() => setAuthChecking(false));
-  }, []);
+    const onExpired = () => {
+      setAdmin(null);
+      setNotice({ type: 'error', message: 'Admin session expired. Please sign in again.' });
+    };
+    window.addEventListener('rental:admin-unauthorized', onExpired);
+    return () => window.removeEventListener('rental:admin-unauthorized', onExpired);
+  }, [setNotice]);
 
-  const load = useCallback(async () => {
-    if (!adminUser) return;
-    setLoading(true);
+  const loadData = useCallback(async ({ silent = false } = {}) => {
+    if (!admin) return;
+    if (silent) setRefreshing(true);
+    else setLoading(true);
+
     try {
-      const [metrics, listings, kyc, disputes, recovery, deliveries, tickets] = await Promise.all([
+      const [m, l, k, d, r, del, s] = await Promise.all([
         adminApi.get('/admin/metrics'),
         adminApi.get('/admin/listings'),
         adminApi.get('/admin/kyc'),
@@ -71,78 +136,114 @@ export default function AdminPage({ setNotice }) {
         adminApi.get('/admin/deliveries'),
         adminApi.get('/admin/support')
       ]);
-      const deliveryRows = deliveries.data.bookings || [];
-      setData({
-        metrics: metrics.data.metrics,
-        listings: listings.data.listings,
-        applicants: kyc.data.applicants,
-        disputes: disputes.data.disputes,
-        recovery: recovery.data.bookings,
-        deliveries: deliveryRows,
-        tickets: tickets.data.tickets
-      });
-      setTrackingDrafts(Object.fromEntries(deliveryRows.map((booking) => [
-        booking._id,
-        {
-          trackingStatus: booking.fulfillment?.trackingStatus === 'not_required' ? 'pending_dispatch' : (booking.fulfillment?.trackingStatus || 'pending_dispatch'),
-          courierName: booking.fulfillment?.courierName || '',
-          trackingCode: booking.fulfillment?.trackingCode || '',
-          trackingNote: booking.fulfillment?.trackingNote || ''
-        }
-      ])));
-    } catch (error) { setNotice({ type: 'error', message: getErrorMessage(error) }); }
-    finally { setLoading(false); }
-  }, [adminUser, setNotice]);
+
+      setMetrics(m.data.metrics);
+      setListings(l.data.listings);
+      setApplicants(k.data.applicants);
+      setDisputes(d.data.disputes);
+      setRecovery(r.data.bookings);
+
+      const loadedDeliveries = del.data.bookings || [];
+      setDeliveries(loadedDeliveries);
+      const nextEdits = {};
+      for (const item of loadedDeliveries) {
+        nextEdits[item._id] = {
+          trackingStatus: item.fulfillment?.trackingStatus || 'pending_dispatch',
+          courierName: item.fulfillment?.courierName || '',
+          trackingCode: item.fulfillment?.trackingCode || '',
+          trackingNote: item.fulfillment?.trackingNote || ''
+        };
+      }
+      setDeliveryEdits(nextEdits);
+      setSupport(s.data.tickets);
+    } catch (error) {
+      setNotice({ type: 'error', message: getErrorMessage(error) });
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [admin, setNotice]);
 
   useEffect(() => {
-    if (adminUser) load();
-  }, [adminUser, load]);
+    loadData();
+  }, [loadData]);
 
-  const act = async (key, action, success) => {
-    setWorking((current) => ({ ...current, [key]: true }));
-    try { await action(); setNotice({ type: 'success', message: success }); await load(); }
-    catch (error) { setNotice({ type: 'error', message: getErrorMessage(error) }); }
-    finally { setWorking((current) => ({ ...current, [key]: false })); }
+  const approveListing = async (id) => {
+    setBusyId(`listing-${id}`);
+    try {
+      await adminApi.patch(`/admin/listings/${id}`, { action: 'approve' });
+      setNotice({ type: 'success', message: 'Listing approved and published to the marketplace.' });
+      await loadData({ silent: true });
+    } catch (error) {
+      setNotice({ type: 'error', message: getErrorMessage(error) });
+    } finally {
+      setBusyId('');
+    }
   };
 
-  const downloadReport = async (booking) => {
+  const approveKyc = async (id) => {
+    setBusyId(`kyc-${id}`);
     try {
-      const { data: file } = await adminApi.get(`/bookings/${booking._id}/recovery-report.pdf`, { responseType: 'blob' });
-      const url = URL.createObjectURL(file);
-      const anchor = document.createElement('a');
-      anchor.href = url; anchor.download = `rental-incident-${booking._id}.pdf`; anchor.click(); URL.revokeObjectURL(url);
-    } catch (error) { setNotice({ type: 'error', message: getErrorMessage(error) }); }
+      await adminApi.patch(`/admin/kyc/${id}`, { action: 'approve' });
+      setNotice({ type: 'success', message: 'Identity verified successfully.' });
+      if (actionModal?.type === 'preview_kyc' && actionModal.applicant?.id === id) {
+        setActionModal(null);
+      }
+      await loadData({ silent: true });
+    } catch (error) {
+      setNotice({ type: 'error', message: getErrorMessage(error) });
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const updateDeliveryTracking = async (bookingId) => {
+    const payload = deliveryEdits[bookingId];
+    if (!payload) return;
+    setBusyId(`delivery-${bookingId}`);
+    try {
+      await adminApi.patch(`/admin/deliveries/${bookingId}`, payload);
+      setNotice({ type: 'success', message: 'Delivery tracking updated and notifications sent.' });
+      await loadData({ silent: true });
+    } catch (error) {
+      setNotice({ type: 'error', message: getErrorMessage(error) });
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const downloadRecoveryPdf = async (bookingId) => {
+    setBusyId(`pdf-${bookingId}`);
+    try {
+      const response = await adminApi.get(`/bookings/${bookingId}/recovery-report.pdf`, {
+        responseType: 'blob'
+      });
+      const url = URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `recovery-${bookingId}.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setNotice({ type: 'error', message: getErrorMessage(error) });
+    } finally {
+      setBusyId('');
+    }
   };
 
   if (authChecking) return <Loading label="Verifying administrator session…" />;
+  if (!admin) return <AdminLoginView onSuccess={setAdmin} setNotice={setNotice} />;
 
-  if (!adminUser) {
-    return (
-      <AdminLoginView
-        onSuccess={(token, user) => {
-          localStorage.setItem('rental_admin_token', token);
-          localStorage.setItem('rental_admin_user', JSON.stringify(user));
-          setAdminUser(user);
-          setNotice({ type: 'success', message: 'Signed in to RentX Admin Console.' });
-        }}
-      />
-    );
-  }
+  const counts = {
+    listings: listings.length,
+    identity: applicants.length,
+    deliveries: deliveries.length,
+    disputes: disputes.filter((item) => item.status === 'open').length,
+    recovery: recovery.length,
+    support: support.filter((item) => item.status !== 'resolved').length
+  };
 
-  if (loading && !data.metrics.users && data.metrics.users !== 0) {
-    return <Loading label="Loading the operations desk…" />;
-  }
-
-  const metrics = data.metrics;
-  const tabs = [
-    ['overview', 'Overview', <ClipboardCheck size={16} />],
-    ['listings', `Listings · ${metrics.pendingListings || 0}`, <ListChecks size={16} />],
-    ['identity', `Identity · ${data.applicants.length}`, <ShieldCheck size={16} />],
-    ['deliveries', `Deliveries · ${data.deliveries.length}`, <Truck size={16} />],
-    ['disputes', `Disputes · ${data.disputes.length}`, <Gavel size={16} />],
-    ['recovery', `Recovery · ${data.recovery.filter((item) => item.recoveryCase?.status === 'open').length}`, <AlertTriangle size={16} />],
-    ['support', `Support · ${data.tickets.length}`, <LifeBuoy size={16} />]
-  ];
+  const totalActionNeeded = Object.values(counts).reduce((sum, count) => sum + count, 0);
 
   return (
     <div className="admin-shell">
@@ -152,365 +253,1151 @@ export default function AdminPage({ setNotice }) {
             <span className="brand-mark">R</span>
             <div>
               <strong>RentX</strong>
-              <span className="admin-console-pill">Admin Console</span>
+              <span className="admin-console-pill">Operations Console</span>
             </div>
           </div>
           <div className="admin-topbar-actions">
+            <button
+              type="button"
+              className="button button-quiet button-small"
+              onClick={() => loadData({ silent: true })}
+              disabled={refreshing || loading}
+            >
+              <RefreshCw size={14} className={refreshing ? 'spin-icon' : ''} />
+              {refreshing ? 'Refreshing…' : 'Refresh'}
+            </button>
             <div className="admin-user-chip">
-              <span className="avatar">{adminUser.name?.slice(0, 1).toUpperCase() || 'A'}</span>
+              <span className="avatar">{admin.name?.charAt(0)?.toUpperCase() || 'A'}</span>
               <div>
-                <strong>{adminUser.name}</strong>
-                <small>{adminUser.email}</small>
+                <strong>{admin.name}</strong>
+                <small>{admin.email}</small>
               </div>
             </div>
             <button
               type="button"
               className="button button-quiet button-small"
-              onClick={() => clearAdminSession('Signed out of Admin Console.')}
+              onClick={() => handleAdminSignOut(false)}
             >
-              <LogOut size={15} /> Sign out
+              <LogOut size={14} /> Sign out
             </button>
           </div>
         </div>
       </header>
 
       <main className="admin-page">
-        <div className="admin-hero">
-          <div>
-            <span className="eyebrow"><span className="eyebrow-dot" /> OPERATIONS CONTROL</span>
-            <h1>Operations<br /><em>desk.</em></h1>
-            <p>Review listings, verify member identities, settle disputes, and manage marketplace safety.</p>
+        <section className="admin-hero">
+          <div className="admin-hero-inner">
+            <div className="admin-hero-copy">
+              <div className="eyebrow">
+                <span className="eyebrow-dot" />
+                Marketplace Trust &amp; Operations
+              </div>
+              <h1>Operations <em>workspace.</em></h1>
+              <p>
+                Review new listings, verify member KYC documents, coordinate Pickup &amp; Drop logistics,
+                and resolve escrow disputes from one dedicated console.
+              </p>
+            </div>
+            <div className="admin-hero-status">
+              <div className="admin-hero-stat">
+                <span>Action queue</span>
+                <strong>{totalActionNeeded}</strong>
+                <small>{totalActionNeeded === 0 ? 'All queues clear' : 'Items awaiting review'}</small>
+              </div>
+              <div className="admin-hero-stat">
+                <span>Volume tracked</span>
+                <strong>{money(metrics?.simulatedPaymentVolume)}</strong>
+                <small>{metrics?.bookings ?? 0} total orders</small>
+              </div>
+            </div>
           </div>
-          <div className="admin-hero-badge"><ShieldCheck size={23} /><span>ADMIN<br />CONSOLE</span></div>
-        </div>
+        </section>
 
         <div className="admin-layout">
           <aside className="admin-sidebar">
-            <div className="admin-sidebar-title">ADMIN WORKSPACE</div>
-            {tabs.map(([key, label, icon]) => (
-              <button key={key} className={tab === key ? 'admin-nav-item selected' : 'admin-nav-item'} onClick={() => setTab(key)}>
-                {icon}{label}
-              </button>
-            ))}
+            <p className="admin-sidebar-title">Queues &amp; Overview</p>
+            <nav className="admin-nav" aria-label="Admin sections">
+              {TABS.map(({ key, label, icon: Icon }) => {
+                const count = counts[key];
+                const hasBadge = typeof count === 'number';
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`admin-nav-item ${tab === key ? 'selected' : ''}`}
+                    onClick={() => setTab(key)}
+                  >
+                    <Icon size={16} />
+                    <span>{label}</span>
+                    {hasBadge && (
+                      <span className={`admin-nav-count ${count > 0 ? 'alert' : ''}`}>
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
             <div className="admin-sidebar-note">
-              <BadgeCheck size={16} />
-              <p>Protected admin workspace. Actions are logged to the database.</p>
+              <div className="admin-sidebar-note-head">
+                <ShieldCheck size={16} />
+                <strong>Escrow &amp; Audit Policy</strong>
+              </div>
+              <p>
+                Every listing approval, KYC decision, delivery update, and dispute settlement automatically
+                notifies members by email and logs to the audit ledger.
+              </p>
             </div>
           </aside>
 
           <section className="admin-content">
-            {tab === 'overview' && (
+            {loading && !metrics ? (
+              <Loading label="Loading operations queues…" />
+            ) : (
               <>
-                <div className="section-heading dashboard-section-heading">
+                {tab === 'overview' && (
                   <div>
-                    <span className="eyebrow muted-eyebrow">DATABASE-DERIVED SNAPSHOT</span>
-                    <h2>Marketplace overview.</h2>
-                    <p>Live totals from the marketplace database. Payments are simulated in INR.</p>
-                  </div>
-                </div>
-                <div className="admin-metrics">
-                  <Metric label="Community members" value={metrics.users} icon={<Users size={18} />} />
-                  <Metric label="Live listings" value={metrics.listings} icon={<ListChecks size={18} />} />
-                  <Metric label="Rental journeys" value={metrics.bookings} icon={<HeartHandshake size={18} />} />
-                  <Metric label="Simulated payments" value={money(metrics.simulatedPaymentVolume)} icon={<ArrowDownToLine size={18} />} />
-                </div>
-                <div className="admin-queue-grid">
-                  <QueueCard title="Listing reviews" value={metrics.pendingListings} text="New listings awaiting approval." icon={<ListChecks size={18} />} onClick={() => setTab('listings')} />
-                  <QueueCard title="Private identity checks" value={data.applicants.length} text="KYC documents visible to admins only." icon={<ShieldCheck size={18} />} onClick={() => setTab('identity')} />
-                  <QueueCard title="Pickup & drop deliveries" value={metrics.activeDeliveries ?? data.deliveries.length} text="Manage pickup/drop addresses and live tracking." icon={<Truck size={18} />} onClick={() => setTab('deliveries')} />
-                  <QueueCard title="Open disputes" value={metrics.openDisputes} text="Cases waiting for deposit settlement." icon={<Gavel size={18} />} onClick={() => setTab('disputes')} />
-                  <QueueCard title="Recovery cases" value={metrics.openRecovery} text="Overdue returns needing attention." icon={<AlertTriangle size={18} />} onClick={() => setTab('recovery')} />
-                </div>
-              </>
-            )}
+                    <AdminHeading
+                      title="Marketplace overview"
+                      subtitle="Live platform metrics and queues that need moderator review."
+                    />
+                    <div className="admin-metrics">
+                      <Metric icon={Users} label="Registered users" value={metrics?.users ?? 0} sub="Marketplace members" />
+                      <Metric icon={PackageCheck} label="Total listings" value={metrics?.listings ?? 0} sub={`${counts.listings} pending approval`} />
+                      <Metric icon={Calendar} label="Total orders" value={metrics?.bookings ?? 0} sub={`${counts.deliveries} in delivery queue`} />
+                      <Metric icon={Wallet} label="Payment volume" value={money(metrics?.simulatedPaymentVolume)} sub="Escrow + buy-now orders" />
+                    </div>
 
-            {tab === 'listings' && (
-              <>
-                <AdminHeading eyebrow="THE MARKETPLACE" title="Listing reviews." text="Review submitted items before they appear publicly." />
-                {data.listings.length ? (
-                  <div className="admin-review-list">
-                    {data.listings.map((item) => (
-                      <article className="admin-review-card" key={item._id}>
-                        <img src={item.images?.[0]?.url || '/demo/item.svg'} alt="" />
-                        <div className="admin-review-info">
-                          <span className="eyebrow muted-eyebrow">{item.category} · {item.location?.city}</span>
-                          <h3>{item.title}</h3>
-                          <p>{item.description}</p>
-                          <small>By {item.owner?.name} · {date(item.createdAt)} · {money(item.pricePerDay)}/day · {money(item.deposit)} deposit{item.allowBuy && item.buyPrice ? ` · Buy ${money(item.buyPrice)}` : ''}</small>
-                        </div>
-                        <div className="admin-review-actions">
-                          <button
-                            disabled={working[item._id]}
-                            className="button button-primary button-small"
-                            onClick={() => act(item._id, () => adminApi.patch(`/admin/listings/${item._id}`, { action: 'approve' }), 'Listing approved and live.')}
-                          >
-                            Approve
-                          </button>
-                          <button
-                            disabled={working[item._id]}
-                            className="button button-quiet button-small"
-                            onClick={() => {
-                              const note = window.prompt('What should the owner change?');
-                              if (note !== null) act(item._id, () => adminApi.patch(`/admin/listings/${item._id}`, { action: 'reject', note }), 'Listing returned to its owner.');
-                            }}
-                          >
-                            Request changes
-                          </button>
-                        </div>
-                      </article>
-                    ))}
+                    <div className="admin-queue-section">
+                      <div className="admin-queue-header">
+                        <h3>Operational queues</h3>
+                        <span>Select any queue to inspect and act on pending items</span>
+                      </div>
+                      <div className="admin-queue-grid">
+                        <QueueCard
+                          icon={PackageCheck}
+                          title="Pending listings"
+                          value={counts.listings}
+                          note="Review item photos, descriptions, and pricing before publishing"
+                          onClick={() => setTab('listings')}
+                        />
+                        <QueueCard
+                          icon={UserCheck}
+                          title="Identity verification"
+                          value={counts.identity}
+                          note="Inspect submitted government IDs before members book or list"
+                          onClick={() => setTab('identity')}
+                        />
+                        <QueueCard
+                          icon={Truck}
+                          title="Pickup & Drop deliveries"
+                          value={counts.deliveries}
+                          note="Manage courier details, tracking codes, and delivery milestones"
+                          onClick={() => setTab('deliveries')}
+                        />
+                        <QueueCard
+                          icon={Gavel}
+                          title="Disputed bookings"
+                          value={counts.disputes}
+                          note="Adjudicate condition claims and split or refund security deposits"
+                          onClick={() => setTab('disputes')}
+                        />
+                        <QueueCard
+                          icon={AlertTriangle}
+                          title="Overdue recovery"
+                          value={counts.recovery}
+                          note="Track late returns and generate formal PDF recovery reports"
+                          onClick={() => setTab('recovery')}
+                        />
+                        <QueueCard
+                          icon={HelpCircle}
+                          title="Support inbox"
+                          value={counts.support}
+                          note="Reply to open member inquiries and mark resolved cases"
+                          onClick={() => setTab('support')}
+                        />
+                      </div>
+                    </div>
                   </div>
-                ) : <EmptyQueue title="No listings waiting." text="New submissions will appear here." />}
-              </>
-            )}
+                )}
 
-            {tab === 'identity' && (
-              <>
-                <AdminHeading eyebrow="PRIVATE REVIEW QUEUE" title="Identity checks." text="Uploaded documents are accessible only to authorized admins." />
-                {data.applicants.length ? (
-                  <div className="kyc-admin-list">
-                    {data.applicants.map((person) => (
-                      <article key={person.id} className="kyc-admin-card">
-                        <div className="kyc-admin-person">
-                          <span className="avatar">{person.name?.slice(0, 1).toUpperCase()}</span>
-                          <div>
-                            <strong>{person.name}</strong>
-                            <small>{person.email} · {date(person.submittedAt)}</small>
-                          </div>
-                        </div>
-                        <a href={person.documentUrl} target="_blank" rel="noreferrer" className="button button-quiet button-small">
-                          <FileText size={14} /> Review private document
-                        </a>
-                        <div className="admin-review-actions">
-                          <button
-                            disabled={working[person.id]}
-                            className="button button-primary button-small"
-                            onClick={() => act(person.id, () => adminApi.patch(`/admin/kyc/${person.id}`, { action: 'approve' }), 'Identity check approved.')}
-                          >
-                            Approve
-                          </button>
-                          <button
-                            disabled={working[person.id]}
-                            className="button button-quiet button-small"
-                            onClick={() => {
-                              const note = window.prompt('What should the member correct?');
-                              if (note !== null) act(person.id, () => adminApi.patch(`/admin/kyc/${person.id}`, { action: 'reject', note }), 'Identity check returned to member.');
-                            }}
-                          >
-                            Needs changes
-                          </button>
-                        </div>
-                      </article>
-                    ))}
+                {tab === 'listings' && (
+                  <div>
+                    <AdminHeading
+                      title="Pending listing approvals"
+                      subtitle="Verify photos, pricing, and booking rules before publishing to the catalog."
+                    />
+                    {listings.length === 0 ? (
+                      <EmptyQueue
+                        icon={CheckCircle2}
+                        title="No listings waiting"
+                        body="All submitted listings have already been reviewed."
+                      />
+                    ) : (
+                      <div className="admin-review-list">
+                        {listings.map((item) => {
+                          const isBusy = busyId === `listing-${item._id}`;
+                          return (
+                            <article key={item._id} className="admin-review-card">
+                              <img src={item.images?.[0]} alt={item.title} />
+                              <div className="admin-review-info">
+                                <div className="admin-chip-row">
+                                  <span className="status-pill status-pending">{item.category}</span>
+                                  <span className="admin-meta-pill">
+                                    {item.bookingMode === 'instant' ? 'Instant booking' : 'Approval required'}
+                                  </span>
+                                  {item.allowBuy && (
+                                    <span className="admin-meta-pill buy">Buy now: {money(item.buyPrice)}</span>
+                                  )}
+                                </div>
+                                <h3>{item.title}</h3>
+                                <p>{item.description}</p>
+                                <div className="admin-meta-line">
+                                  <span><strong>{money(item.pricePerDay)}/day</strong> + {money(item.deposit)} deposit</span>
+                                  <span>{item.location}</span>
+                                  <span>Owner: {item.owner?.name} ({item.owner?.email})</span>
+                                </div>
+                              </div>
+                              <div className="admin-review-actions">
+                                <button
+                                  type="button"
+                                  className="button button-primary button-small"
+                                  onClick={() => approveListing(item._id)}
+                                  disabled={isBusy}
+                                >
+                                  <CheckCircle2 size={14} />
+                                  {isBusy ? 'Approving…' : 'Approve & Publish'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button button-quiet button-small"
+                                  onClick={() => setActionModal({ type: 'reject_listing', listing: item })}
+                                  disabled={isBusy}
+                                >
+                                  <XCircle size={14} /> Request changes
+                                </button>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                ) : <EmptyQueue title="No identity checks waiting." text="New private submissions will appear here." />}
-              </>
-            )}
+                )}
 
-            {tab === 'deliveries' && (
-              <>
-                <AdminHeading eyebrow="LOGISTICS & DISPATCH" title="Pickup & drop deliveries." text="View pickup/drop addresses and assign courier tracking updates." />
-                {data.deliveries.length ? (
-                  <div className="admin-review-list">
-                    {data.deliveries.map((booking) => {
-                      const draft = trackingDrafts[booking._id] || {
-                        trackingStatus: 'pending_dispatch',
-                        courierName: '',
-                        trackingCode: '',
-                        trackingNote: ''
-                      };
-                      const updateDraft = (key, value) => setTrackingDrafts((current) => ({
-                        ...current,
-                        [booking._id]: { ...draft, [key]: value }
-                      }));
-                      return (
-                        <article key={booking._id} className="case-card delivery-admin-card">
-                          <div className="case-card-top">
-                            <span className={`status-pill status-${booking.status}`}>{booking.status.replaceAll('_', ' ')}</span>
-                            <small>{booking.orderType === 'buy' ? 'Buy Now' : 'Rental'} · {date(booking.startAt)} – {date(booking.endAt)} · {money(booking.payment?.amount)}{booking.payment?.deliveryFee ? ` (incl. ${money(booking.payment.deliveryFee)} delivery)` : ''}</small>
-                          </div>
-                          <h3>{booking.listing?.title || 'Rental item'}</h3>
-                          <p>Renter: {booking.renter?.name} ({booking.renter?.email}) · Owner: {booking.owner?.name} ({booking.owner?.email})</p>
-                          <div className="delivery-route-box">
-                            <div><MapPin size={14} /> <strong>Pickup address:</strong> <span>{booking.fulfillment?.pickupAddress || 'Not specified'}</span></div>
-                            <div><Truck size={14} /> <strong>Drop address:</strong> <span>{booking.fulfillment?.dropAddress || 'Not specified'}</span></div>
-                          </div>
-                          <div className="delivery-tracking-form">
-                            <label className="field-label">
-                              Tracking status
-                              <select value={draft.trackingStatus} onChange={(event) => updateDraft('trackingStatus', event.target.value)}>
-                                {trackingStatuses.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
-                              </select>
-                            </label>
-                            <label className="field-label">
-                              Courier / Rider
-                              <input
-                                value={draft.courierName}
-                                onChange={(event) => updateDraft('courierName', event.target.value)}
-                                placeholder="e.g. Porter / Delhivery / RentX Rider"
-                                maxLength="120"
-                              />
-                            </label>
-                            <label className="field-label">
-                              Tracking ID
-                              <input
-                                value={draft.trackingCode}
-                                onChange={(event) => updateDraft('trackingCode', event.target.value)}
-                                placeholder="e.g. RX-AB12CD34"
-                                maxLength="80"
-                              />
-                            </label>
-                            <label className="field-label delivery-note-field">
-                              Tracking note / ETA
-                              <input
-                                value={draft.trackingNote}
-                                onChange={(event) => updateDraft('trackingNote', event.target.value)}
-                                placeholder="e.g. Rider assigned, arriving between 2 PM - 4 PM"
-                                maxLength="500"
-                              />
-                            </label>
-                          </div>
-                          <div className="admin-review-actions">
-                            <button
-                              disabled={working[booking._id]}
-                              className="button button-dark button-small"
-                              onClick={() => act(booking._id, () => adminApi.patch(`/admin/deliveries/${booking._id}`, draft), 'Delivery tracking updated and participants notified.')}
-                            >
-                              {working[booking._id] ? 'Saving…' : 'Update tracking'} <ArrowRight size={14} />
-                            </button>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                ) : <EmptyQueue title="No delivery bookings yet." text="Bookings requesting pickup & drop delivery will appear here." />}
-              </>
-            )}
+                {tab === 'identity' && (
+                  <div>
+                    <AdminHeading
+                      title="Identity verification queue"
+                      subtitle="Check submitted government ID documents carefully before granting verified status."
+                    />
+                    {applicants.length === 0 ? (
+                      <EmptyQueue
+                        icon={UserCheck}
+                        title="No identity submissions waiting"
+                        body="Every pending KYC submission has been processed."
+                      />
+                    ) : (
+                      <div className="kyc-admin-list">
+                        {applicants.map((applicant) => {
+                          const isBusy = busyId === `kyc-${applicant.id}`;
+                          return (
+                            <article key={applicant.id} className="kyc-admin-card">
+                              <div className="kyc-admin-person">
+                                <span className="avatar avatar-large">
+                                  {applicant.name?.charAt(0)?.toUpperCase() || 'U'}
+                                </span>
+                                <div>
+                                  <strong>{applicant.name}</strong>
+                                  <span>{applicant.email}</span>
+                                  <small>Submitted {formatDateTime(applicant.submittedAt)}</small>
+                                </div>
+                              </div>
 
-            {tab === 'disputes' && (
-              <>
-                <AdminHeading eyebrow="FAIRNESS, FIRST" title="Dispute desk." text="Review both sides and settle deposits with a clear, documented decision." />
-                {data.disputes.length ? (
-                  <div className="admin-review-list">
-                    {data.disputes.map((dispute) => (
-                      <article key={dispute._id} className="case-card">
-                        <div className="case-card-top">
-                          <span className="status-pill status-disputed">{dispute.status}</span>
-                          <small>{date(dispute.createdAt)} · {dispute.booking?.listing?.title}</small>
-                        </div>
-                        <h3>{dispute.reason}</h3>
-                        <p>Renter: {dispute.booking?.renter?.name} · Owner: {dispute.booking?.owner?.name}</p>
-                        <small>Opened by {dispute.openedBy?.name} · Deposit {money(dispute.booking?.payment?.depositAmount)}</small>
-                        <div className="case-evidence">
-                          {[['Pickup', dispute.booking?.pickupEvidence?.urls], ['Return', dispute.booking?.returnEvidence?.urls], ['Dispute', dispute.evidenceUrls]].map(([label, urls]) =>
-                            urls?.map((url, index) => (
-                              <a href={url} target="_blank" rel="noreferrer" key={`${label}-${index}`}>
-                                <FileText size={13} /> {label} evidence {index + 1}
-                              </a>
-                            ))
-                          )}
-                        </div>
-                        <div className="admin-review-actions">
-                          <button
-                            disabled={working[dispute._id]}
-                            className="button button-dark button-small"
-                            onClick={() => {
-                              const resolution = window.prompt('Resolution note (at least 20 characters):');
-                              if (!resolution) return;
-                              const raw = window.prompt(`Amount in ₹ to release to the owner (max ${money(dispute.booking?.payment?.depositAmount)}):`, '0');
-                              if (raw === null) return;
-                              const amount = Number(raw);
-                              if (!Number.isFinite(amount) || amount < 0) {
-                                setNotice({ type: 'error', message: 'Enter a valid non-negative rupee amount.' });
-                                return;
-                              }
-                              act(dispute._id, () => adminApi.patch(`/admin/disputes/${dispute._id}`, { resolution, depositToOwner: amount }), 'Dispute resolved and deposit settled.');
-                            }}
-                          >
-                            Resolve case <ArrowRight size={14} />
-                          </button>
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-                ) : <EmptyQueue title="No open disputes." text="Disputes requiring a decision will appear here." />}
-              </>
-            )}
+                              <div className="kyc-admin-doc-preview">
+                                <button
+                                  type="button"
+                                  className="button button-quiet button-small"
+                                  onClick={() => setActionModal({ type: 'preview_kyc', applicant })}
+                                >
+                                  <FileText size={14} /> Preview ID document
+                                </button>
+                                <a
+                                  className="button button-quiet button-small"
+                                  href={applicant.documentUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  Open tab <ArrowUpRight size={14} />
+                                </a>
+                              </div>
 
-            {tab === 'recovery' && (
-              <>
-                <AdminHeading eyebrow="OVERDUE RETURNS" title="Recovery cases." text="Monitor late returns, verified handoffs, and downloadable incident reports." />
-                {data.recovery.length ? (
-                  <div className="admin-review-list">
-                    {data.recovery.map((booking) => (
-                      <article className="case-card recovery-case" key={booking._id}>
-                        <div className="case-card-top">
-                          <span className={`status-pill status-${booking.recoveryCase?.status || 'open'}`}>{booking.recoveryCase?.status || 'open'}</span>
-                          <small>Opened {date(booking.recoveryCase?.openedAt)}</small>
-                        </div>
-                        <h3>{booking.listing?.title || 'Rental item'} · {booking.renter?.name}</h3>
-                        <p>Owner: {booking.owner?.name} · Scheduled return {date(booking.endAt)}{booking.actualReturnedAt ? ` · Returned ${date(booking.actualReturnedAt)}` : ''}</p>
-                        <button className="button button-quiet button-small" onClick={() => downloadReport(booking)}>
-                          <ArrowDownToLine size={14} /> Download incident PDF
-                        </button>
-                      </article>
-                    ))}
+                              <div className="admin-review-actions">
+                                <button
+                                  type="button"
+                                  className="button button-primary button-small"
+                                  onClick={() => approveKyc(applicant.id)}
+                                  disabled={isBusy}
+                                >
+                                  <CheckCircle2 size={14} />
+                                  {isBusy ? 'Approving…' : 'Approve ID'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button button-quiet button-small"
+                                  onClick={() => setActionModal({ type: 'reject_kyc', applicant })}
+                                  disabled={isBusy}
+                                >
+                                  <XCircle size={14} /> Needs changes
+                                </button>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                ) : <EmptyQueue title="No recovery cases." text="Overdue active rentals will show here with incident reports." />}
-              </>
-            )}
+                )}
 
-            {tab === 'support' && (
-              <>
-                <AdminHeading eyebrow="NEIGHBORHOOD HELP DESK" title="Support queue." text="Respond to member support requests." />
-                {data.tickets.length ? (
-                  <div className="admin-review-list">
-                    {data.tickets.map((ticket) => (
-                      <article className="case-card support-admin-card" key={ticket._id}>
-                        <div className="case-card-top">
-                          <span className={`status-pill status-${ticket.status}`}>{ticket.status.replace('_', ' ')}</span>
-                          <small>{date(ticket.createdAt)} · {ticket.user?.name} ({ticket.user?.email})</small>
-                        </div>
-                        <h3>{ticket.subject}</h3>
-                        <p>{ticket.message}</p>
-                        <button
-                          className="button button-dark button-small"
-                          onClick={() => {
-                            const response = window.prompt('Write a response for the member:');
-                            if (response) act(ticket._id, () => adminApi.patch(`/admin/support/${ticket._id}`, { response, status: 'resolved' }), 'Support ticket resolved and member notified.');
-                          }}
-                        >
-                          Reply & resolve <ArrowRight size={14} />
-                        </button>
-                      </article>
-                    ))}
+                {tab === 'deliveries' && (
+                  <div>
+                    <AdminHeading
+                      title="Pickup & Drop delivery queue"
+                      subtitle="Update courier names, AWB tracking codes, and milestone progress for door-to-door orders."
+                    />
+                    {deliveries.length === 0 ? (
+                      <EmptyQueue
+                        icon={Truck}
+                        title="No Pickup & Drop deliveries"
+                        body="Door-to-door delivery rentals and buy orders will appear here."
+                      />
+                    ) : (
+                      <div className="admin-review-list">
+                        {deliveries.map((booking) => {
+                          const edit = deliveryEdits[booking._id] || {
+                            trackingStatus: booking.fulfillment?.trackingStatus || 'pending_dispatch',
+                            courierName: booking.fulfillment?.courierName || '',
+                            trackingCode: booking.fulfillment?.trackingCode || '',
+                            trackingNote: booking.fulfillment?.trackingNote || ''
+                          };
+                          const isBusy = busyId === `delivery-${booking._id}`;
+                          const orderAmount = booking.orderType === 'buy'
+                            ? booking.payment?.rentalSubtotal
+                            : booking.payment?.totalCharged;
+
+                          return (
+                            <article key={booking._id} className="case-card delivery-case-card">
+                              <div className="case-card-top">
+                                <div className="admin-chip-row">
+                                  <span className="order-type-pill">
+                                    {booking.orderType === 'buy' ? 'Buy Order' : 'Rental Order'}
+                                  </span>
+                                  <span className={`status-pill status-${booking.status}`}>
+                                    {formatStatusLabel(booking.status)}
+                                  </span>
+                                  <span className="admin-meta-pill">
+                                    {formatStatusLabel(edit.trackingStatus)}
+                                  </span>
+                                </div>
+                                <span className="case-date">
+                                  {booking.orderType === 'buy'
+                                    ? `Placed ${formatShortDate(booking.startAt)}`
+                                    : `${formatShortDate(booking.startAt)} → ${formatShortDate(booking.endAt)}`}
+                                </span>
+                              </div>
+
+                              <div className="delivery-head-row">
+                                <h3>{booking.listing?.title || 'Marketplace item'}</h3>
+                                {orderAmount ? (
+                                  <strong className="delivery-amount">{money(orderAmount)}</strong>
+                                ) : null}
+                              </div>
+
+                              <div className="delivery-route-box">
+                                <div className="delivery-stop">
+                                  <MapPin size={16} />
+                                  <div>
+                                    <span>Pickup from owner</span>
+                                    <strong>{booking.owner?.name} ({booking.owner?.email})</strong>
+                                    <p>{booking.fulfillment?.pickupAddress || booking.listing?.location || 'Address not provided'}</p>
+                                  </div>
+                                </div>
+                                <div className="delivery-stop">
+                                  <Truck size={16} />
+                                  <div>
+                                    <span>Deliver to {booking.orderType === 'buy' ? 'buyer' : 'renter'}</span>
+                                    <strong>{booking.renter?.name} ({booking.renter?.email})</strong>
+                                    <p>{booking.fulfillment?.dropAddress || 'Drop address missing'}</p>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="delivery-tracking-form">
+                                <label className="field-label">
+                                  Tracking status
+                                  <select
+                                    value={edit.trackingStatus}
+                                    onChange={(e) => setDeliveryEdits((prev) => ({
+                                      ...prev,
+                                      [booking._id]: { ...edit, trackingStatus: e.target.value }
+                                    }))}
+                                  >
+                                    {TRACKING_STATUS_OPTIONS.map((option) => (
+                                      <option key={option.value} value={option.value}>{option.label}</option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <label className="field-label">
+                                  Courier partner
+                                  <input
+                                    value={edit.courierName}
+                                    onChange={(e) => setDeliveryEdits((prev) => ({
+                                      ...prev,
+                                      [booking._id]: { ...edit, courierName: e.target.value }
+                                    }))}
+                                    placeholder="e.g. Delhivery Express"
+                                  />
+                                </label>
+                                <label className="field-label">
+                                  Tracking ID / AWB
+                                  <input
+                                    value={edit.trackingCode}
+                                    onChange={(e) => setDeliveryEdits((prev) => ({
+                                      ...prev,
+                                      [booking._id]: { ...edit, trackingCode: e.target.value }
+                                    }))}
+                                    placeholder="e.g. RX-IND-88412"
+                                  />
+                                </label>
+                                <label className="field-label delivery-note-field">
+                                  Tracking update note (visible to both parties)
+                                  <input
+                                    value={edit.trackingNote}
+                                    onChange={(e) => setDeliveryEdits((prev) => ({
+                                      ...prev,
+                                      [booking._id]: { ...edit, trackingNote: e.target.value }
+                                    }))}
+                                    placeholder="e.g. Rider assigned for afternoon slot, ETA 4:30 PM"
+                                  />
+                                </label>
+                              </div>
+
+                              <div className="admin-case-footer">
+                                <small>
+                                  {booking.fulfillment?.updatedAt
+                                    ? `Last updated ${formatDateTime(booking.fulfillment.updatedAt)}`
+                                    : 'No tracking updates pushed yet'}
+                                </small>
+                                <button
+                                  type="button"
+                                  className="button button-primary button-small"
+                                  onClick={() => updateDeliveryTracking(booking._id)}
+                                  disabled={isBusy}
+                                >
+                                  {isBusy ? 'Saving…' : 'Save & Notify Members'}
+                                </button>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                ) : <EmptyQueue title="All caught up." text="New member requests will show here." />}
+                )}
+
+                {tab === 'disputes' && (
+                  <div>
+                    <AdminHeading
+                      title="Disputes & security deposits"
+                      subtitle="Inspect handover photos and deposit hold details before issuing a settlement."
+                    />
+                    {disputes.length === 0 ? (
+                      <EmptyQueue
+                        icon={Gavel}
+                        title="No disputes logged"
+                        body="Any damage claim or booking dispute opened by a member will appear here."
+                      />
+                    ) : (
+                      <div className="admin-review-list">
+                        {disputes.map((dispute) => {
+                          const depositAmount = dispute.booking?.payment?.depositAmount ?? 0;
+                          return (
+                            <article key={dispute._id} className="case-card">
+                              <div className="case-card-top">
+                                <span className={`status-pill status-${dispute.status}`}>
+                                  {formatStatusLabel(dispute.status)}
+                                </span>
+                                <span className="case-date">Opened {formatDateTime(dispute.createdAt)}</span>
+                              </div>
+                              <h3>{dispute.booking?.listing?.title || 'Disputed booking'}</h3>
+                              <p className="case-reason">{dispute.reason}</p>
+
+                              <div className="case-meta-grid">
+                                <div>
+                                  <span>Opened by</span>
+                                  <strong>{dispute.openedBy?.name || 'Member'}</strong>
+                                </div>
+                                <div>
+                                  <span>Renter</span>
+                                  <strong>{dispute.booking?.renter?.name || '—'}</strong>
+                                </div>
+                                <div>
+                                  <span>Owner</span>
+                                  <strong>{dispute.booking?.owner?.name || '—'}</strong>
+                                </div>
+                                <div>
+                                  <span>Escrow deposit held</span>
+                                  <strong>{money(depositAmount)}</strong>
+                                </div>
+                              </div>
+
+                              {(dispute.evidenceUrls?.length > 0 ||
+                                dispute.booking?.pickupEvidence?.length > 0 ||
+                                dispute.booking?.returnEvidence?.length > 0) && (
+                                <div className="case-evidence-section">
+                                  <span className="case-evidence-label">Attached evidence &amp; condition photos</span>
+                                  <div className="case-evidence">
+                                    {(dispute.evidenceUrls || []).map((url, idx) => (
+                                      <a key={`ev-${idx}`} href={url} target="_blank" rel="noreferrer">
+                                        <ExternalLink size={13} /> Dispute Evidence {idx + 1}
+                                      </a>
+                                    ))}
+                                    {(dispute.booking?.pickupEvidence || []).map((url, idx) => (
+                                      <a key={`pu-${idx}`} href={url} target="_blank" rel="noreferrer">
+                                        <ExternalLink size={13} /> Pickup Photo {idx + 1}
+                                      </a>
+                                    ))}
+                                    {(dispute.booking?.returnEvidence || []).map((url, idx) => (
+                                      <a key={`ret-${idx}`} href={url} target="_blank" rel="noreferrer">
+                                        <ExternalLink size={13} /> Return Photo {idx + 1}
+                                      </a>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {dispute.resolution && (
+                                <div className="case-resolution-box">
+                                  <strong>Settlement recorded:</strong> {dispute.resolution}
+                                </div>
+                              )}
+
+                              {dispute.status === 'open' && (
+                                <div className="admin-case-footer">
+                                  <small>Resolution sends an itemized receipt to both renter and owner.</small>
+                                  <button
+                                    type="button"
+                                    className="button button-dark button-small"
+                                    onClick={() => setActionModal({ type: 'resolve_dispute', dispute })}
+                                  >
+                                    <Gavel size={14} /> Resolve &amp; Settle Deposit
+                                  </button>
+                                </div>
+                              )}
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {tab === 'recovery' && (
+                  <div>
+                    <AdminHeading
+                      title="Overdue recovery cases"
+                      subtitle="Monitor late rentals and download formal recovery documentation for escalation."
+                    />
+                    {recovery.length === 0 ? (
+                      <EmptyQueue
+                        icon={CheckCircle2}
+                        title="No active recovery cases"
+                        body="All active rentals are within their scheduled return window."
+                      />
+                    ) : (
+                      <div className="admin-review-list">
+                        {recovery.map((booking) => {
+                          const isBusy = busyId === `pdf-${booking._id}`;
+                          return (
+                            <article key={booking._id} className="case-card recovery-case">
+                              <div className="case-card-top">
+                                <span className="status-pill status-overdue">
+                                  {formatStatusLabel(booking.recoveryCase?.status || 'overdue')}
+                                </span>
+                                <span className="case-date">Due {formatDateTime(booking.endAt)}</span>
+                              </div>
+                              <h3>{booking.listing?.title || 'Overdue item'}</h3>
+                              <div className="case-meta-grid">
+                                <div>
+                                  <span>Renter</span>
+                                  <strong>{booking.renter?.name}</strong>
+                                  <small>{booking.renter?.email}</small>
+                                </div>
+                                <div>
+                                  <span>Owner</span>
+                                  <strong>{booking.owner?.name}</strong>
+                                  <small>{booking.owner?.email}</small>
+                                </div>
+                                <div>
+                                  <span>Late fee accrued</span>
+                                  <strong>{money(booking.recoveryCase?.lateFeeAmount ?? 0)}</strong>
+                                </div>
+                                <div>
+                                  <span>Actual return</span>
+                                  <strong>{booking.actualReturnedAt ? formatShortDate(booking.actualReturnedAt) : 'Not returned'}</strong>
+                                </div>
+                              </div>
+                              <div className="admin-case-footer">
+                                <small>Includes full timeline, contact summary, and payment ledger.</small>
+                                <button
+                                  type="button"
+                                  className="button button-dark button-small"
+                                  onClick={() => downloadRecoveryPdf(booking._id)}
+                                  disabled={isBusy}
+                                >
+                                  <FileText size={14} />
+                                  {isBusy ? 'Generating PDF…' : 'Download Recovery PDF'}
+                                </button>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {tab === 'support' && (
+                  <div>
+                    <AdminHeading
+                      title="Member support inbox"
+                      subtitle="Respond clearly to member inquiries and mark completed threads as resolved."
+                    />
+                    {support.length === 0 ? (
+                      <EmptyQueue
+                        icon={HelpCircle}
+                        title="Support inbox is empty"
+                        body="New tickets submitted from member dashboards or the Help page will appear here."
+                      />
+                    ) : (
+                      <div className="admin-review-list">
+                        {support.map((ticket) => (
+                          <article key={ticket._id} className="case-card support-admin-card">
+                            <div className="case-card-top">
+                              <span className={`status-pill status-${ticket.status}`}>
+                                {formatStatusLabel(ticket.status)}
+                              </span>
+                              <span className="case-date">{formatDateTime(ticket.createdAt)}</span>
+                            </div>
+                            <h3>{ticket.subject}</h3>
+                            <p className="case-reason">{ticket.message}</p>
+
+                            <div className="case-meta-grid">
+                              <div>
+                                <span>Submitted by</span>
+                                <strong>{ticket.user?.name || 'Member'}</strong>
+                                <small>{ticket.user?.email || '—'}</small>
+                              </div>
+                              {ticket.booking && (
+                                <div>
+                                  <span>Related booking</span>
+                                  <strong>{ticket.booking?.listing?.title || ticket.booking?._id}</strong>
+                                </div>
+                              )}
+                            </div>
+
+                            {ticket.adminResponse && (
+                              <div className="case-resolution-box">
+                                <strong>Admin response:</strong> {ticket.adminResponse}
+                              </div>
+                            )}
+
+                            <div className="admin-case-footer">
+                              <small>
+                                {ticket.status === 'resolved'
+                                  ? 'Ticket marked resolved — you can still send an updated reply.'
+                                  : 'Replying emails the member and updates their support history.'}
+                              </small>
+                              <button
+                                type="button"
+                                className="button button-primary button-small"
+                                onClick={() => setActionModal({ type: 'reply_support', ticket })}
+                              >
+                                <Sparkles size={14} />
+                                {ticket.status === 'resolved' ? 'Send Follow-up' : 'Reply & Update Status'}
+                              </button>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </section>
         </div>
       </main>
+
+      {actionModal && (
+        <AdminActionModal
+          modal={actionModal}
+          onClose={() => setActionModal(null)}
+          onDone={async (message) => {
+            setActionModal(null);
+            setNotice({ type: 'success', message });
+            await loadData({ silent: true });
+          }}
+          onApproveKyc={approveKyc}
+          busy={Boolean(busyId)}
+          setNotice={setNotice}
+        />
+      )}
     </div>
   );
 }
 
-function AdminLoginView({ onSuccess }) {
-  const [form, setForm] = useState({ email: '', password: '' });
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+function AdminActionModal({ modal, onClose, onDone, onApproveKyc, busy, setNotice }) {
+  const maxDeposit = modal.dispute?.booking?.payment?.depositAmount ?? 0;
 
-  const submit = async (event) => {
+  const [note, setNote] = useState(
+    modal.type === 'reject_listing'
+      ? 'Please upload clearer daylight photos and verify item specifications before resubmitting.'
+      : modal.type === 'reject_kyc'
+        ? 'The uploaded government ID image is blurry or cut off. Please upload a clear, full-frame photo.'
+        : ''
+  );
+  const [depositToOwner, setDepositToOwner] = useState('0');
+  const [resolution, setResolution] = useState('');
+  const [supportReply, setSupportReply] = useState(modal.ticket?.adminResponse || '');
+  const [supportStatus, setSupportStatus] = useState('resolved');
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' && !submitting) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose, submitting]);
+
+  const ownerShare = Math.min(maxDeposit, Math.max(0, Number(depositToOwner) || 0));
+  const renterRefund = Math.max(0, maxDeposit - ownerShare);
+
+  const handleSubmit = async (event) => {
     event.preventDefault();
-    setBusy(true);
+    setFormError('');
+
+    if (modal.type === 'reject_listing') {
+      if (!note.trim()) {
+        setFormError('Please explain what the owner needs to change before resubmitting.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        await adminApi.patch(`/admin/listings/${modal.listing._id}`, {
+          action: 'reject',
+          note: note.trim()
+        });
+        await onDone('Changes requested and owner notified.');
+      } catch (error) {
+        setFormError(getErrorMessage(error));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (modal.type === 'reject_kyc') {
+      if (!note.trim()) {
+        setFormError('Please provide clear feedback so the member knows what to re-upload.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        await adminApi.patch(`/admin/kyc/${modal.applicant.id}`, {
+          action: 'reject',
+          note: note.trim()
+        });
+        await onDone('Identity resubmission requested and member notified.');
+      } catch (error) {
+        setFormError(getErrorMessage(error));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (modal.type === 'resolve_dispute') {
+      const trimmedResolution = resolution.trim();
+      const parsedOwnerAmount = Number(depositToOwner);
+      if (Number.isNaN(parsedOwnerAmount) || parsedOwnerAmount < 0 || parsedOwnerAmount > maxDeposit) {
+        setFormError(`Deposit award to owner must be between ₹0 and ${money(maxDeposit)}.`);
+        return;
+      }
+      if (trimmedResolution.length < 20) {
+        setFormError('Please write at least 20 characters explaining the resolution decision.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        await adminApi.patch(`/admin/disputes/${modal.dispute._id}`, {
+          depositToOwner: parsedOwnerAmount,
+          resolution: trimmedResolution
+        });
+        await onDone('Dispute resolved and deposit settlement recorded.');
+      } catch (error) {
+        const message = getErrorMessage(error);
+        setFormError(message);
+        setNotice({ type: 'error', message });
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (modal.type === 'reply_support') {
+      if (!supportReply.trim()) {
+        setFormError('Please enter a response before saving.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        await adminApi.patch(`/admin/support/${modal.ticket._id}`, {
+          response: supportReply.trim(),
+          status: supportStatus
+        });
+        await onDone(`Support ticket marked as ${formatStatusLabel(supportStatus)}.`);
+      } catch (error) {
+        setFormError(getErrorMessage(error));
+      } finally {
+        setSubmitting(false);
+      }
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={() => !submitting && onClose()}>
+      <div
+        className={`modal-card ${modal.type === 'preview_kyc' ? 'admin-preview-modal' : 'admin-action-modal'}`}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+      >
+        <button
+          type="button"
+          className="modal-close"
+          onClick={onClose}
+          disabled={submitting}
+          aria-label="Close dialog"
+        >
+          <X size={18} />
+        </button>
+
+        {modal.type === 'preview_kyc' && (
+          <>
+            <div className="modal-head">
+              <div className="modal-icon"><UserCheck size={20} /></div>
+              <div>
+                <h2>Identity document preview</h2>
+                <p>{modal.applicant.name} · {modal.applicant.email}</p>
+              </div>
+            </div>
+
+            <div className="kyc-preview-frame">
+              {!imgFailed ? (
+                <img
+                  src={modal.applicant.documentUrl}
+                  alt={`${modal.applicant.name} ID document`}
+                  onError={() => setImgFailed(true)}
+                />
+              ) : (
+                <div className="kyc-preview-fallback">
+                  <FileText size={32} />
+                  <strong>Preview unavailable inline</strong>
+                  <p>This document appears to be a PDF or non-image file. Open it in a new tab to inspect.</p>
+                </div>
+              )}
+            </div>
+
+            <div className="modal-actions">
+              <a
+                className="button button-quiet button-small"
+                href={modal.applicant.documentUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open original <ExternalLink size={14} />
+              </a>
+              <button
+                type="button"
+                className="button button-primary button-small"
+                onClick={() => onApproveKyc(modal.applicant.id)}
+                disabled={busy}
+              >
+                <CheckCircle2 size={14} /> {busy ? 'Approving…' : 'Approve Identity'}
+              </button>
+            </div>
+          </>
+        )}
+
+        {modal.type === 'reject_listing' && (
+          <form onSubmit={handleSubmit}>
+            <div className="modal-head">
+              <div className="modal-icon"><PackageCheck size={20} /></div>
+              <div>
+                <h2>Request listing changes</h2>
+                <p>{modal.listing.title} · Owned by {modal.listing.owner?.name}</p>
+              </div>
+            </div>
+
+            <label className="field-label">
+              Feedback for owner (emailed directly)
+              <textarea
+                rows="4"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                maxLength={500}
+                placeholder="Describe missing photos, pricing clarification, or prohibited items..."
+                required
+              />
+            </label>
+            <div className="admin-field-help">{note.trim().length} / 500 characters</div>
+
+            {formError && <p className="form-error">{formError}</p>}
+
+            <div className="modal-actions">
+              <button type="button" className="button button-quiet" onClick={onClose} disabled={submitting}>
+                Cancel
+              </button>
+              <button type="submit" className="button button-dark" disabled={submitting}>
+                {submitting ? 'Sending feedback…' : 'Send Change Request'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {modal.type === 'reject_kyc' && (
+          <form onSubmit={handleSubmit}>
+            <div className="modal-head">
+              <div className="modal-icon"><UserCheck size={20} /></div>
+              <div>
+                <h2>Request KYC resubmission</h2>
+                <p>{modal.applicant.name} · {modal.applicant.email}</p>
+              </div>
+            </div>
+
+            <label className="field-label">
+              Reason for rejection
+              <textarea
+                rows="4"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                maxLength={500}
+                placeholder="Explain why the ID document could not be verified..."
+                required
+              />
+            </label>
+            <div className="admin-field-help">{note.trim().length} / 500 characters</div>
+
+            {formError && <p className="form-error">{formError}</p>}
+
+            <div className="modal-actions">
+              <button type="button" className="button button-quiet" onClick={onClose} disabled={submitting}>
+                Cancel
+              </button>
+              <button type="submit" className="button button-dark" disabled={submitting}>
+                {submitting ? 'Submitting…' : 'Request Resubmission'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {modal.type === 'resolve_dispute' && (
+          <form onSubmit={handleSubmit}>
+            <div className="modal-head">
+              <div className="modal-icon"><Gavel size={20} /></div>
+              <div>
+                <h2>Resolve dispute &amp; settle deposit</h2>
+                <p>{modal.dispute.booking?.listing?.title} · Held deposit: {money(maxDeposit)}</p>
+              </div>
+            </div>
+
+            <div className="dispute-split-box">
+              <div className="dispute-split-presets">
+                <button
+                  type="button"
+                  className={`button button-quiet button-small ${ownerShare === 0 ? 'active-preset' : ''}`}
+                  onClick={() => setDepositToOwner('0')}
+                >
+                  Full refund ({money(maxDeposit)} to renter)
+                </button>
+                {maxDeposit > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className={`button button-quiet button-small ${ownerShare === Math.round(maxDeposit / 2) ? 'active-preset' : ''}`}
+                      onClick={() => setDepositToOwner(String(Math.round(maxDeposit / 2)))}
+                    >
+                      50 / 50 split
+                    </button>
+                    <button
+                      type="button"
+                      className={`button button-quiet button-small ${ownerShare === maxDeposit ? 'active-preset' : ''}`}
+                      onClick={() => setDepositToOwner(String(maxDeposit))}
+                    >
+                      Full award ({money(maxDeposit)} to owner)
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <label className="field-label">
+                Amount awarded to owner (INR)
+                <input
+                  type="number"
+                  min="0"
+                  max={maxDeposit}
+                  step="1"
+                  value={depositToOwner}
+                  onChange={(e) => setDepositToOwner(e.target.value)}
+                  required
+                />
+              </label>
+
+              <div className="dispute-split-summary">
+                <div>
+                  <span>Owner payout</span>
+                  <strong>{money(ownerShare)}</strong>
+                </div>
+                <div>
+                  <span>Refunded to renter</span>
+                  <strong>{money(renterRefund)}</strong>
+                </div>
+              </div>
+            </div>
+
+            <label className="field-label" style={{ marginTop: 14 }}>
+              Official resolution explanation
+              <textarea
+                rows="4"
+                value={resolution}
+                onChange={(e) => setResolution(e.target.value)}
+                maxLength={3000}
+                placeholder="Summarize inspected photo evidence and explain the final deposit allocation (minimum 20 characters)..."
+                required
+              />
+            </label>
+            <div className="admin-field-help">
+              {resolution.trim().length} characters {resolution.trim().length < 20 ? '(minimum 20 required)' : '· Ready to settle'}
+            </div>
+
+            {formError && <p className="form-error">{formError}</p>}
+
+            <div className="modal-actions">
+              <button type="button" className="button button-quiet" onClick={onClose} disabled={submitting}>
+                Cancel
+              </button>
+              <button type="submit" className="button button-dark" disabled={submitting}>
+                {submitting ? 'Settling…' : 'Confirm Settlement'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {modal.type === 'reply_support' && (
+          <form onSubmit={handleSubmit}>
+            <div className="modal-head">
+              <div className="modal-icon"><HelpCircle size={20} /></div>
+              <div>
+                <h2>Reply to support ticket</h2>
+                <p>{modal.ticket.subject} · From {modal.ticket.user?.name}</p>
+              </div>
+            </div>
+
+            <div className="support-quote-box">
+              <strong>Member message:</strong>
+              <p>{modal.ticket.message}</p>
+            </div>
+
+            <div className="support-status-picker">
+              <label className={`support-status-option ${supportStatus === 'in_progress' ? 'active' : ''}`}>
+                <input
+                  type="radio"
+                  name="ticketStatus"
+                  checked={supportStatus === 'in_progress'}
+                  onChange={() => setSupportStatus('in_progress')}
+                />
+                <div>
+                  <strong>In Progress</strong>
+                  <small>Keep ticket open while investigating</small>
+                </div>
+              </label>
+              <label className={`support-status-option ${supportStatus === 'resolved' ? 'active' : ''}`}>
+                <input
+                  type="radio"
+                  name="ticketStatus"
+                  checked={supportStatus === 'resolved'}
+                  onChange={() => setSupportStatus('resolved')}
+                />
+                <div>
+                  <strong>Resolved</strong>
+                  <small>Close ticket with final answer</small>
+                </div>
+              </label>
+            </div>
+
+            <label className="field-label">
+              Admin reply
+              <textarea
+                rows="4"
+                value={supportReply}
+                onChange={(e) => setSupportReply(e.target.value)}
+                maxLength={5000}
+                placeholder="Write a clear response for the member..."
+                required
+              />
+            </label>
+
+            {formError && <p className="form-error">{formError}</p>}
+
+            <div className="modal-actions">
+              <button type="button" className="button button-quiet" onClick={onClose} disabled={submitting}>
+                Cancel
+              </button>
+              <button type="submit" className="button button-primary" disabled={submitting}>
+                {submitting ? 'Sending reply…' : 'Send Reply'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AdminLoginView({ onSuccess, setNotice }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
     setError('');
     try {
-      const { data } = await adminApi.post('/auth/admin/login', form);
-      onSuccess(data.token, data.user);
-    } catch (requestError) {
-      setError(getErrorMessage(requestError));
+      const { data } = await adminApi.post('/auth/admin/login', { email, password });
+      localStorage.setItem('rental_admin_token', data.token);
+      localStorage.setItem('rental_admin_user', JSON.stringify(data.user));
+      onSuccess(data.user);
+      setNotice({ type: 'success', message: 'Signed in to the RentX Admin Console.' });
+    } catch (err) {
+      setError(getErrorMessage(err));
     } finally {
-      setBusy(false);
+      setSubmitting(false);
     }
   };
 
@@ -518,56 +1405,114 @@ function AdminLoginView({ onSuccess }) {
     <main className="admin-auth-page">
       <div className="admin-auth-card">
         <div className="admin-auth-head">
-          <div className="admin-auth-icon"><LockKeyhole size={20} /></div>
-          <span className="eyebrow muted-eyebrow">RESTRICTED ACCESS</span>
-          <h1>RentX <em>Admin Console</em></h1>
-          <p>Sign in with an administrator account to review listings, verify identities, and settle disputes.</p>
+          <div className="admin-auth-icon"><Lock size={22} /></div>
+          <div className="eyebrow">
+            <span className="eyebrow-dot" />
+            Restricted Operations Access
+          </div>
+          <h1>Admin Console <em>Sign In</em></h1>
+          <p>
+            Use your administrator credentials. Admin sessions are isolated from marketplace user accounts.
+          </p>
         </div>
-        <form onSubmit={submit} className="auth-form">
+
+        {error && (
+          <div className="notice notice-error">
+            <AlertTriangle size={16} />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <form className="auth-form" onSubmit={handleSubmit}>
           <label className="field-label">
-            Admin email
+            Admin email address
             <input
-              required
               type="email"
-              autoComplete="email"
-              value={form.email}
-              onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               placeholder="admin@rentx.app"
+              autoComplete="email"
+              required
             />
           </label>
           <label className="field-label">
             Password
             <input
-              required
               type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter administrator password"
               autoComplete="current-password"
-              value={form.password}
-              onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))}
-              placeholder="Administrator password"
+              required
             />
           </label>
-          {error && <p className="form-error">{error}</p>}
-          <button disabled={busy} className="button button-dark button-wide">
-            {busy ? 'Signing in…' : 'Sign in to Admin Console'} <ArrowRight size={17} />
+          <button type="submit" className="button button-dark button-wide" disabled={submitting}>
+            <span>{submitting ? 'Verifying credentials…' : 'Enter Admin Console'}</span>
+            <ChevronRight size={17} />
           </button>
         </form>
+
         <div className="admin-auth-foot">
-          <Link to="/" className="text-link"><ArrowLeft size={14} /> Return to marketplace</Link>
+          <Link to="/" className="back-link"><ArrowLeft size={15} /> Back to RentX marketplace</Link>
         </div>
       </div>
     </main>
   );
 }
 
-function Metric({ label, value, icon }) {
-  return <article className="admin-metric-card"><span className="admin-metric-icon">{icon}</span><span className="eyebrow muted-eyebrow">{label}</span><strong>{value ?? 0}</strong><small>Current marketplace total</small></article>;
+function Metric({ icon: Icon, label, value, sub }) {
+  return (
+    <div className="admin-metric-card">
+      <div className="admin-metric-top">
+        <span>{label}</span>
+        <div className="admin-metric-icon"><Icon size={16} /></div>
+      </div>
+      <strong>{value}</strong>
+      <small>{sub}</small>
+    </div>
+  );
 }
-function QueueCard({ title, value, text, icon, onClick }) {
-  return <button className="queue-card" onClick={onClick}><span className="queue-icon">{icon}</span><span className="queue-value">{value ?? 0}</span><strong>{title}</strong><small>{text}</small><ArrowRight size={15} /></button>;
+
+function QueueCard({ icon: Icon, title, value, note, onClick }) {
+  const needsAttention = Number(value) > 0;
+  return (
+    <button type="button" className="queue-card" onClick={onClick}>
+      <div className="queue-card-top">
+        <div className="queue-icon"><Icon size={18} /></div>
+        <span className={`queue-badge ${needsAttention ? 'active' : ''}`}>
+          {needsAttention ? `${value} waiting` : 'Clear'}
+        </span>
+      </div>
+      <div className="queue-card-body">
+        <span className="queue-value">{value}</span>
+        <strong>{title}</strong>
+        <p>{note}</p>
+      </div>
+      <div className="queue-card-foot">
+        <span>Open queue</span>
+        <ChevronRight size={15} />
+      </div>
+    </button>
+  );
 }
-function AdminHeading({ eyebrow, title, text }) {
-  return <div className="section-heading dashboard-section-heading"><div><span className="eyebrow muted-eyebrow">{eyebrow}</span><h2>{title}</h2><p>{text}</p></div></div>;
+
+function AdminHeading({ title, subtitle }) {
+  return (
+    <div className="dashboard-section-heading admin-section-heading">
+      <div>
+        <h2>{title}</h2>
+        <p>{subtitle}</p>
+      </div>
+    </div>
+  );
 }
-function EmptyQueue({ title, text }) {
-  return <div className="empty-listings"><div className="empty-icon"><XCircle size={20} /></div><h3>{title}</h3><p>{text}</p></div>;
+
+function EmptyQueue({ icon: Icon, title, body }) {
+  return (
+    <div className="admin-empty-card">
+      <div className="admin-empty-icon"><Icon size={24} /></div>
+      <h3>{title}</h3>
+      <p>{body}</p>
+    </div>
+  );
 }
