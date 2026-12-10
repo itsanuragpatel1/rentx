@@ -14,6 +14,7 @@ import { asyncHandler } from '../middleware/asyncHandler.js';
 import { httpError } from '../middleware/errors.js';
 import { createBookingWithAvailability } from '../services/availability.js';
 import { calculateDeliveryFee } from '../services/bookingRules.js';
+import { formatINR } from '../services/emailTemplates.js';
 import { notifyUser } from '../services/notifications.js';
 import { uploadImage } from '../services/uploads.js';
 
@@ -81,6 +82,16 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
   });
   const modeSummary = fulfillmentMode === 'delivery' ? ' (delivery requested)' : ' (direct pickup)';
   const isInstant = listing.bookingMode === 'instant';
+  const rentDetails = [
+    ['Item', listing.title],
+    ['Booking mode', isInstant ? 'Instant booking (confirmed)' : 'Owner approval required'],
+    ['Dates', `${startAt.toDateString()} – ${endAt.toDateString()}`],
+    ['Fulfillment', fulfillmentMode === 'delivery' ? 'Pickup & drop delivery' : 'Direct pickup (Free)'],
+    ['Pickup address', booking.fulfillment?.pickupAddress],
+    ...(fulfillmentMode === 'delivery' ? [['Drop address', booking.fulfillment?.dropAddress], ['Tracking ID', booking.fulfillment?.trackingCode]] : []),
+    ['Total rent + delivery', formatINR(booking.payment?.amount)],
+    ['Refundable deposit', formatINR(booking.payment?.depositAmount)]
+  ];
   await Promise.all([
     notifyUser(listing.owner, {
       type: 'booking',
@@ -88,7 +99,8 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
       message: isInstant
         ? `${req.user.name} booked and paid for ${listing.title}${modeSummary}.`
         : `${req.user.name} requested ${listing.title}${modeSummary}.`,
-      href: '/dashboard'
+      href: '/dashboard#bookings',
+      meta: { orderType: 'rent', details: rentDetails }
     }),
     notifyUser(req.user.id, {
       type: 'booking',
@@ -96,7 +108,8 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
       message: isInstant
         ? `Your instant booking for ${listing.title} is confirmed. Upload a pickup photo in your order timeline to unlock the handoff OTP.`
         : `Your request for ${listing.title} is with the owner for approval.`,
-      href: '/dashboard'
+      href: '/dashboard#bookings',
+      meta: { orderType: 'rent', details: rentDetails }
     })
   ]);
   res.status(201).json({ booking, instantConfirmed: isInstant });
@@ -155,9 +168,29 @@ router.post('/buy', requireAuth, asyncHandler(async (req, res) => {
   });
 
   const modeSummary = isDelivery ? ' (pickup & drop delivery)' : ' (direct pickup)';
+  const buyDetails = [
+    ['Item', listing.title],
+    ['Order type', 'Buy Now purchase'],
+    ['Fulfillment', isDelivery ? 'Pickup & drop delivery' : 'Direct pickup (Free)'],
+    ['Pickup address', booking.fulfillment?.pickupAddress],
+    ...(isDelivery ? [['Drop address', booking.fulfillment?.dropAddress], ['Tracking ID', booking.fulfillment?.trackingCode]] : []),
+    ['Total paid', formatINR(booking.payment?.amount)]
+  ];
   await Promise.all([
-    notifyUser(listing.owner, { type: 'booking', title: 'New Buy Now order', message: `${req.user.name} purchased ${listing.title}${modeSummary}. Upload/confirm condition photo before verifying handoff OTP.`, href: '/dashboard' }),
-    notifyUser(req.user.id, { type: 'booking', title: 'Purchase confirmed', message: `Your Buy Now order for ${listing.title} is confirmed. Upload a handoff photo in your order timeline to unlock the pickup OTP.`, href: '/dashboard' })
+    notifyUser(listing.owner, {
+      type: 'booking',
+      title: 'New Buy Now order',
+      message: `${req.user.name} purchased ${listing.title}${modeSummary}. Upload/confirm condition photo before verifying handoff OTP.`,
+      href: '/dashboard#bookings',
+      meta: { orderType: 'buy', details: buyDetails }
+    }),
+    notifyUser(req.user.id, {
+      type: 'booking',
+      title: 'Purchase confirmed',
+      message: `Your Buy Now order for ${listing.title} is confirmed. Upload a handoff photo in your order timeline to unlock the pickup OTP.`,
+      href: '/dashboard#bookings',
+      meta: { orderType: 'buy', details: buyDetails }
+    })
   ]);
   res.status(201).json({ booking });
 }));
@@ -253,7 +286,13 @@ router.post('/:id/pickup-code', requireAuth, otpLimiter, asyncHandler(async (req
     { new: true, runValidators: true }
   );
   if (!booking) throw httpError(409, 'This booking is no longer ready for pickup verification.');
-  await notifyUser(req.user.id, { type: 'booking', title: 'Pickup code ready', message: `Your pickup verification code is ${pickupOtp}. Show it to the owner at handoff.`, href: '/dashboard' });
+  await notifyUser(req.user.id, {
+    type: 'booking',
+    title: 'Pickup code ready',
+    message: `Your pickup verification code is ${pickupOtp}. Show it to the owner at handoff.`,
+    href: '/dashboard#bookings',
+    meta: { otp: pickupOtp, otpLabel: 'Pickup Verification OTP' }
+  });
   res.json({ message: 'Pickup verification code generated.', booking, pickupOtp });
 }));
 
@@ -305,8 +344,14 @@ router.post('/:id/return-request', requireAuth, asyncHandler(async (req, res) =>
     { new: true, runValidators: true }
   );
   if (!updated) throw httpError(409, 'This booking cannot be returned in its current state.');
-  await notifyUser(booking.owner, { type: 'booking', title: 'Return handoff requested', message: 'The renter is ready to return your item. Ask them for their return code.', href: '/dashboard' });
-  await notifyUser(req.user.id, { type: 'booking', title: 'Return code generated', message: `Your return verification code is ${returnOtp}. Show it to the owner at handoff.`, href: '/dashboard' });
+  await notifyUser(booking.owner, { type: 'booking', title: 'Return handoff requested', message: 'The renter is ready to return your item. Ask them for their return code.', href: '/dashboard#bookings' });
+  await notifyUser(req.user.id, {
+    type: 'booking',
+    title: 'Return code generated',
+    message: `Your return verification code is ${returnOtp}. Show it to the owner at handoff.`,
+    href: '/dashboard#bookings',
+    meta: { otp: returnOtp, otpLabel: 'Return Verification OTP' }
+  });
   res.json({ message: 'Return handoff requested.', returnOtp });
 }));
 

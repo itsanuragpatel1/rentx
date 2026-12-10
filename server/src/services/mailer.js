@@ -17,7 +17,7 @@ function getTransporter() {
   return transporter;
 }
 
-export async function sendEmail({ to, subject, text, developmentLog = true }) {
+export async function sendEmail({ to, subject, text, html, developmentLog = true }) {
   const mailer = getTransporter();
   if (!mailer) {
     if (env.NODE_ENV === 'development') {
@@ -26,6 +26,12 @@ export async function sendEmail({ to, subject, text, developmentLog = true }) {
     }
     throw httpError(503, 'Email delivery is not configured. Set SMTP_HOST, SMTP_USER, and SMTP_PASS.');
   }
-  await mailer.sendMail({ from: env.SMTP_FROM, to, subject, text });
+  await mailer.sendMail({
+    from: env.SMTP_FROM,
+    to,
+    subject,
+    text,
+    ...(html ? { html } : {})
+  });
   return true;
 }

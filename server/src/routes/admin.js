@@ -11,6 +11,7 @@ import { User } from '../models/User.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { httpError } from '../middleware/errors.js';
+import { formatINR } from '../services/emailTemplates.js';
 import { notifyUser } from '../services/notifications.js';
 
 const router = Router();
@@ -55,8 +56,9 @@ router.patch('/listings/:id', asyncHandler(async (req, res) => {
   await notifyUser(listing.owner, {
     type: 'listing',
     title: action === 'approve' ? 'Your listing is live' : 'Your listing needs changes',
-    message: action === 'approve' ? `${listing.title} is now visible in search.` : `${listing.title} was not approved. ${note}`,
-    href: '/dashboard'
+    message: action === 'approve' ? `${listing.title} is now visible in search.` : `${listing.title} was not approved.`,
+    href: '/dashboard#list',
+    meta: { status: listing.status, note, details: [['Listing', listing.title], ['City', listing.location?.city], ['Daily rent', formatINR(listing.pricePerDay)]] }
   });
   res.json({ listing });
 }));
@@ -82,7 +84,13 @@ router.patch('/kyc/:id', asyncHandler(async (req, res) => {
   user.kyc.reviewerNote = note;
   user.kyc.reviewedAt = new Date();
   await user.save();
-  await notifyUser(user.id, { type: 'kyc', title: action === 'approve' ? 'Identity verified' : 'Identity review needs attention', message: action === 'approve' ? 'Your identity check is approved.' : `Your identity check needs another submission. ${note}`, href: '/dashboard' });
+  await notifyUser(user.id, {
+    type: 'kyc',
+    title: action === 'approve' ? 'Identity verified' : 'Identity review needs attention',
+    message: action === 'approve' ? 'Your identity check is approved. You can now rent, buy, and publish listings.' : 'Your identity submission needs another look before approval.',
+    href: '/dashboard#identity',
+    meta: { status: user.kyc.status, note }
+  });
   res.json({ status: user.kyc.status });
 }));
 
@@ -132,9 +140,13 @@ router.patch('/disputes/:id', asyncHandler(async (req, res) => {
   } finally {
     await session.endSession();
   }
+  const disputeDetails = [
+    ['Deposit to renter', formatINR(booking.depositSettlement.amountToRenter)],
+    ['Deposit to owner', formatINR(booking.depositSettlement.amountToOwner)]
+  ];
   await Promise.all([
-    notifyUser(booking.renter, { type: 'dispute', title: 'Dispute resolved', message: resolution, href: '/dashboard' }),
-    notifyUser(booking.owner, { type: 'dispute', title: 'Dispute resolved', message: resolution, href: '/dashboard' })
+    notifyUser(booking.renter, { type: 'dispute', title: 'Dispute resolved', message: resolution, href: '/dashboard#bookings', meta: { details: disputeDetails } }),
+    notifyUser(booking.owner, { type: 'dispute', title: 'Dispute resolved', message: resolution, href: '/dashboard#bookings', meta: { details: disputeDetails } })
   ]);
   res.json({ dispute, booking });
 }));
@@ -169,18 +181,27 @@ router.patch('/deliveries/:id', asyncHandler(async (req, res) => {
   await booking.save();
   const statusLabel = trackingStatus.replaceAll('_', ' ');
   const codeText = booking.fulfillment.trackingCode ? ` (Tracking ID: ${booking.fulfillment.trackingCode})` : '';
+  const deliveryDetails = [
+    ['Tracking status', statusLabel],
+    ['Tracking ID', booking.fulfillment.trackingCode],
+    ['Courier / Rider', booking.fulfillment.courierName],
+    ['Pickup location', booking.fulfillment.pickupAddress],
+    ['Drop location', booking.fulfillment.dropAddress]
+  ];
   await Promise.all([
     notifyUser(booking.renter, {
       type: 'booking',
       title: `Delivery update: ${statusLabel}`,
       message: `${trackingNote || `Your delivery status is now ${statusLabel}.`}${codeText}`,
-      href: '/dashboard'
+      href: '/dashboard#bookings',
+      meta: { details: deliveryDetails }
     }),
     notifyUser(booking.owner, {
       type: 'booking',
       title: `Logistics update: ${statusLabel}`,
       message: `${trackingNote || `Pickup & drop status is now ${statusLabel}.`}${codeText}`,
-      href: '/dashboard'
+      href: '/dashboard#bookings',
+      meta: { details: deliveryDetails }
     })
   ]);
   res.json({ booking });

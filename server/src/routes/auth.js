@@ -6,6 +6,7 @@ import { User } from '../models/User.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { requireAuth, createToken } from '../middleware/auth.js';
 import { httpError } from '../middleware/errors.js';
+import { buildOtpEmail } from '../services/emailTemplates.js';
 import { sendEmail } from '../services/mailer.js';
 import { uploadImage } from '../services/uploads.js';
 import multer from 'multer';
@@ -41,16 +42,24 @@ function clearOAuthCookie(res) {
   res.setHeader('Set-Cookie', `google_oauth_state=; HttpOnly; SameSite=Lax; Path=/api/auth/google/callback; Max-Age=0${secure}`);
 }
 
-async function sendOtp(user) {
+async function sendOtp(user, purpose = 'verification') {
   const code = makeOtp();
   user.otpHash = hashCode(code);
   user.otpExpiresAt = new Date(Date.now() + env.OTP_EXPIRES_MINUTES * 60 * 1000);
   await user.save();
   try {
+    const emailContent = buildOtpEmail({
+      name: user.name,
+      code,
+      purpose,
+      expiresMinutes: env.OTP_EXPIRES_MINUTES,
+      clientUrl: env.CLIENT_URL
+    });
     await sendEmail({
       to: user.email,
-      subject: 'Your RentX verification code',
-      text: `Your verification code is ${code}. It expires in ${env.OTP_EXPIRES_MINUTES} minutes.`,
+      subject: emailContent.subject,
+      text: emailContent.text,
+      html: emailContent.html,
       developmentLog: false
     });
   } catch (error) {
@@ -103,8 +112,7 @@ router.post('/otp/login', asyncHandler(async (req, res) => {
   const email = emailSchema.parse(req.body.email);
   const user = await User.findOne({ email, emailVerifiedAt: { $exists: true }, disabledAt: null }).select('+otpHash +otpExpiresAt');
   if (!user) return res.json({ message: 'If that account is eligible, a sign-in code has been sent.' });
-  const code = await sendOtp(user);
-  res.json({ message: 'If that account is eligible, a sign-in code has been sent.', ...(env.NODE_ENV === 'development' ? { developmentOtp: code } : {}) });
+  const code = await sendOtp(user, 'login');, ...(env.NODE_ENV === 'development' ? { developmentOtp: code } : {}) });
 }));
 
 router.post('/otp/login/verify', asyncHandler(async (req, res) => {
