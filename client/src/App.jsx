@@ -53,6 +53,11 @@ export default function App() {
     return () => window.removeEventListener('rental:unauthorized', clearSession);
   }, [location.pathname]);
 
+  const reloadNotifications = useCallback(() => {
+    if (!user) return;
+    api.get('/notifications').then(({ data }) => setNotifications(data.notifications)).catch(() => {});
+  }, [user]);
+
   useEffect(() => {
     if (!user) { setNotifications([]); return; }
     let active = true;
@@ -83,7 +88,7 @@ export default function App() {
         <Route path="/login" element={user ? <Navigate to="/dashboard" replace /> : <AuthPage mode="login" onAuth={saveSession} />} />
         <Route path="/register" element={user ? <Navigate to="/dashboard" replace /> : <AuthPage mode="register" onAuth={saveSession} />} />
         <Route path="/auth/callback" element={<AuthCallback onAuth={saveSession} />} />
-        <Route path="/dashboard" element={user ? <DashboardPage user={user} notifications={notifications} setNotice={setNotice} /> : <Navigate to="/login" replace />} />
+        <Route path="/dashboard" element={user ? <DashboardPage user={user} notifications={notifications} onRefreshNotifications={reloadNotifications} setNotice={setNotice} /> : <Navigate to="/login" replace />} />
         <Route path="/admin" element={<AdminPage setNotice={setNotice} />} />
         <Route path="/admin/login" element={<Navigate to="/admin" replace />} />
         <Route path="/support" element={user ? <SupportPage user={user} setNotice={setNotice} /> : <Navigate to="/login" replace />} />
@@ -93,7 +98,7 @@ export default function App() {
         <footer className="site-footer">
           <div className="footer-inner">
             <Link to="/" className="brand footer-brand"><span className="brand-mark">R</span><span>RentX</span></Link>
-            <span>Good things are better shared.</span>
+            
             <div><Link to="/support">Support</Link><span>© {new Date().getFullYear()} RentX</span></div>
           </div>
         </footer>
